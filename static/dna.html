@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DNA isolation</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>DNA isolation from plant material</h1>
+  <p>Follow the steps in order to extract DNA. Pick the plant material first, then press the step button.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <label>Plant material <select id="mat"><option value="spinach">Spinach leaves</option><option value="peas">Green peas</option><option value="papaya">Papaya</option></select></label>
+    <button id="next"></button>
+    <button id="again">Start again</button>
+  </p>
+  <h2>Viva questions</h2>
+  <details><summary>Why is detergent added to the extraction buffer?</summary>
+    It breaks the lipid membranes of the cell and the nucleus, so the DNA is released.</details>
+  <details><summary>What does the salt do?</summary>
+    The sodium ions cancel the negative charges on DNA, so the strands can clump together instead of repelling each other.</details>
+  <details><summary>Why use ice-cold ethanol?</summary>
+    DNA is insoluble in cold ethanol, so it comes out of solution as visible threads. The cold also keeps DNA-cutting enzymes slow.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0, 5.5, 12.5], target: [0, 1.8, 0] });
+    const { part, box, rbox, cyl, glass, screen, label, tag } = b;
+
+    const STEPS = [
+      "Crush the plant material in the mortar with the extraction buffer (salt and detergent). The detergent breaks open the cell and nuclear membranes.",
+      "Warm the mixture in a 60 \u00B0C water bath for about 10 minutes. This stops enzymes that would cut the DNA.",
+      "Cool the mixture, then filter it through muslin into a test tube.",
+      "Slowly pour ice-cold ethanol down the side of the tube.",
+      "Wait. DNA does not dissolve in ethanol, so white stringy threads form where the two layers meet.",
+      "Lower a glass rod in, twirl it and lift out the DNA."
+    ];
+    const MATS = { spinach: 0x3f7d20, peas: 0x8bc34a, papaya: 0xf5a031 };
+    const MX = -5, WX = -2.2, TX = 1.4, WHITE = new THREE.Color(0xffffff);
+    let step = 0, shownTemp = -1;
+    const A = { mush: 0, fill: 0, temp: 25, filt: 0, pour: 0, eth: 0, dna: 0, spool: 0 };
+    const to = (k, target, dt, rate = 3) => { A[k] += (target - A[k]) * Math.min(1, dt * rate); };
+
+    part(box(16, 0.3, 7), 0x8a5a36, 0, -0.15, 0);
+
+    // mortar and pestle
+    const mortar = part(new THREE.LatheGeometry(
+      [[0, 0], [0.8, 0], [1.3, 0.5], [1.5, 1], [1.35, 1.02], [1.2, 0.55], [0, 0.25]].map(([r, y]) => new THREE.Vector2(r, y)), 40),
+      0xeceff1, MX, 0, 0);
+    mortar.material.side = THREE.DoubleSide;
+    const mush = part(cyl(0.9, 0.3, 0.5), 0x3f7d20, MX, 0.6, 0);
+    const pestle = part(cyl(0.2, 2), 0xeceff1, MX, 1.5, 0);
+    pestle.rotation.z = 0.5;
+
+    // water bath with beaker and thermometer
+    part(rbox(2.6, 1, 1.8), 0x90a4ae, WX, 0.5, 0);
+    const water = part(box(2.3, 0.04, 1.5), 0x4fc3f7, WX, 1.0, 0);
+    water.material.transparent = true;
+    water.material.opacity = 0.6;
+    glass(part(cyl(0.55, 1.5), 0x9ecbd8, WX, 1.65, 0));
+    const fill = part(cyl(0.5, 0.9), 0x3f7d20, WX, 1.4, 0);
+    glass(part(cyl(0.05, 2.4), 0xffffff, WX + 0.95, 2.2, 0.5));
+    const merc = part(cyl(0.03, 1), 0xe53935, WX + 0.95, 1.5, 0.5);
+    const tempScreen = screen(1.3, 0.8, WX, 0.55, 0.91);
+
+    // test tube, funnel, ethanol layer
+    part(rbox(1.4, 0.2, 1.4, 0.06), 0x546e7a, TX, 0.1, 0);
+    glass(part(cyl(0.45, 3.2), 0x9ecbd8, TX, 1.8, 0));
+    const filt = part(cyl(0.4, 1.2), 0x3f7d20, TX, 0.85, 0);
+    const eth = part(cyl(0.4, 1), 0xe3f2fd, TX, 1.45, 0);
+    eth.material.transparent = true;
+    eth.material.opacity = 0.35;
+    eth.castShadow = false;
+    const funnel = glass(part(cyl(0.9, 0.8, 0.1), 0xeceff1, TX, 3.9, 0));
+
+    // DNA threads
+    const dna = new THREE.Group();
+    dna.position.set(TX, 1.55, 0);
+    b.scene.add(dna);
+    const dnaMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, transparent: true, opacity: 0 });
+    for (let k = 0; k < 18; k++) {
+      const pts = Array.from({ length: 5 }, (_, j) =>
+        new THREE.Vector3((Math.random() - 0.5) * 0.55, j * 0.12 + Math.random() * 0.05, (Math.random() - 0.5) * 0.55));
+      dna.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.014, 5), dnaMat));
+    }
+
+    // ethanol bottle on ice, and the stream
+    for (const [x, z] of [[3.7, 0.5], [4.9, 0.4], [4.3, -0.6], [4.4, 0.9]]) part(rbox(0.5, 0.35, 0.5, 0.1), 0xe1f5fe, x, 0.18, z);
+    const bottle = new THREE.Group();
+    bottle.position.set(4.4, 0.8, 0);
+    b.scene.add(bottle);
+    glass(part(cyl(0.5, 1.6), 0x9ecbd8, 0, 0, 0, bottle));
+    part(cyl(0.18, 0.3), 0x263238, 0, 0.95, 0, bottle);
+    const stream = part(cyl(0.025, 1), 0xe3f2fd, TX + 0.1, 3, 0);
+    stream.castShadow = false;
+
+    // glass rod
+    const rod = new THREE.Group();
+    rod.position.set(TX, 5.6, 0);
+    b.scene.add(rod);
+    part(cyl(0.04, 2.4), 0xe0f7fa, 0, 0, 0, rod);
+    part(new THREE.SphereGeometry(0.09, 12, 12), 0xe0f7fa, 0, 1.2, 0, rod);
+
+    tag("Mortar + buffer", MX, 2.6, 0);
+    tag("Water bath", WX, 3.4, 0);
+    tag("Test tube", TX, 0.2 - 0.9 + 6.2, 0);
+    tag("Ice-cold ethanol", 4.4, 2.2, 0);
+    tag("Glass rod", TX + 1.6, 4.8, 0);
+
+    function words() {
+      $("next").hidden = step >= 6;
+      $("next").textContent = `Do step ${step + 1}`;
+      $("calc").textContent = step < 6 ? `Step ${step + 1}: ${STEPS[step]}` : "Done! The white stringy mass on the rod is DNA.";
+    }
+    $("next").onclick = () => { step++; words(); };
+    $("again").onclick = () => { step = 0; words(); };
+
+    b.loop(dt => {
+      const t = performance.now() / 1000, mc = new THREE.Color(MATS[$("mat").value]);
+      to("mush", step >= 1 ? 1 : 0, dt);
+      to("fill", step >= 2 ? 1 : 0, dt);
+      to("temp", step >= 2 ? 60 : 25, dt, 0.6);
+      to("filt", step >= 3 ? 1 : 0, dt);
+      to("pour", step === 4 ? 1 : 0, dt, 1.5);
+      to("eth", step >= 5 || (step === 4 && A.pour > 0.9) ? 1.2 : 0, dt, 0.5);
+      to("dna", step >= 5 ? 1 : 0, dt, 0.6);
+      A.spool = step >= 6 ? Math.min(1, A.spool + dt / 4) : 0;
+
+      mush.material.color.copy(mc).lerp(WHITE, 0.45 * (1 - A.mush)).multiplyScalar(0.6 + 0.4 * (1 - A.mush));
+      const active = step === 1 && A.mush < 0.97;
+      pestle.position.set(MX + (active ? 0.3 * Math.cos(t * 4) : 0), 1.5, active ? 0.3 * Math.sin(t * 4) : 0);
+
+      fill.material.color.copy(mc);
+      fill.visible = A.fill > 0.02;
+      fill.scale.y = Math.max(A.fill, 0.001);
+      fill.position.y = 0.95 + 0.45 * A.fill;
+      const s = 0.2 + A.temp / 60 * 1.8;
+      merc.scale.y = s;
+      merc.position.y = 1 + s / 2;
+      if (Math.round(A.temp) !== shownTemp) {
+        shownTemp = Math.round(A.temp);
+        tempScreen(c => label(c, shownTemp + " \u00B0C", 52));
+      }
+
+      filt.material.color.copy(mc).lerp(WHITE, 0.4);
+      filt.visible = A.filt > 0.02;
+      filt.scale.y = Math.max(A.filt, 0.001);
+      filt.position.y = 0.25 + 0.6 * A.filt;
+      funnel.visible = step === 3;
+      eth.visible = A.eth > 0.01;
+      eth.scale.y = Math.max(A.eth, 0.001);
+      eth.position.y = 1.45 + A.eth / 2;
+
+      bottle.position.set(4.4 + (2.54 - 4.4) * A.pour, 0.8 + (4.36 - 0.8) * A.pour, 0);
+      bottle.rotation.z = 1.9 * A.pour;
+      const top = 1.45 + A.eth, pouring = A.pour > 0.9 && A.eth < 1.19;
+      stream.visible = pouring;
+      stream.scale.y = Math.max(0.01, 3.9 - top);
+      stream.position.y = top + (3.9 - top) / 2;
+
+      dnaMat.opacity = A.dna;
+      dna.visible = A.dna > 0.02;
+      const p = A.spool;
+      const rodY = p === 0 ? 5.6 : p < 0.4 ? 5.6 - 2.75 * p / 0.4 : p < 0.6 ? 2.85 : 2.85 + 1.95 * (p - 0.6) / 0.4;
+      const q = p > 0.6 ? (p - 0.6) / 0.4 : 0;
+      rod.position.y = rodY;
+      rod.visible = step >= 6;
+      if (p > 0.4) rod.rotation.y += dt * 6;
+      dna.position.y = 1.55 + (p > 0.6 ? rodY - 2.85 : 0);
+      dna.scale.set(1 - 0.6 * q, 1 + 0.5 * q, 1 - 0.6 * q);
+      if (p === 0) dna.rotation.y += dt * 0.3;
+    });
+    words();
+  </script>
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acid-base titration</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Acid-base titration</h1>
+  <p>The flask holds 20 mL of 0.100 M HCl with phenolphthalein. Add NaOH from the burette until a faint pink colour stays. You can also click the tap handle to add 1 mL.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <label>NaOH strength <select id="cb"><option>0.05</option><option selected>0.10</option><option>0.15</option><option>0.20</option></select> M</label>
+  </p>
+  <p>
+    <button id="a1">Add 1 mL</button>
+    <button id="a01">Add 0.1 mL</button>
+    <button id="a005">Add 1 drop (0.05 mL)</button>
+    <button id="reset">Refill and restart</button>
+  </p>
+  <p id="gres" role="status"></p>
+  <canvas id="graph" width="600" height="360"></canvas>
+  <h2>Viva questions</h2>
+  <details><summary>Why is phenolphthalein suitable here?</summary>
+    Its colour changes between about pH 8.2 and 10, inside the sharp pH jump at the end point of a strong acid and strong base.</details>
+  <details><summary>Why add the last few mL drop by drop?</summary>
+    The pH changes very quickly near the end point, so a single drop can overshoot it.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [1.5, 4.5, 9.5], target: [-0.8, 3, 0] });
+    const { part, box, rbox, cyl, glass, tag } = b;
+
+    const VA = 20, NA = 0.1 * VA, BX = -0.6;           // 20 mL of 0.100 M HCl = 2.0 mmol
+    let cb = 0.1, used = 0, endV = null, hist = [], openT = 0, openAmt = 0;
+
+    part(box(12, 0.3, 6), 0x8a5a36, 0, -0.15, 0);
+    part(rbox(2.6, 0.2, 2.6, 0.06), 0xeceff1, BX, 0.1, 0);
+
+    // retort stand
+    part(rbox(1.4, 0.25, 1.8), 0x37474f, -2.4, 0.125, 0);
+    part(cyl(0.06, 7), 0x90a4ae, -2.4, 3.6, 0);
+    part(cyl(0.05, 2), 0x90a4ae, -1.4, 6.3, 0).rotation.z = Math.PI / 2;
+    part(rbox(0.34, 0.3, 0.34, 0.06), 0x546e7a, BX, 6.3, 0);
+
+    // burette: glass tube, liquid, graduations, tip
+    glass(part(cyl(0.16, 4), 0x9ecbd8, BX, 4.6, 0));
+    const liquid = part(cyl(0.13, 4), 0x7fc8f8, BX, 4.6, 0);
+    part(cyl(0.03, 0.35), 0xcfd8dc, BX, 2.3, 0);
+    const sc = document.createElement("canvas");
+    sc.width = 128;
+    sc.height = 1024;
+    const g = sc.getContext("2d");
+    g.strokeStyle = g.fillStyle = "#12313a";
+    g.font = "bold 40px sans-serif";
+    g.lineWidth = 3;
+    for (let ml = 0; ml <= 50; ml++) {
+      const y = 12 + ml * 20;
+      g.beginPath(); g.moveTo(0, y); g.lineTo(ml % 5 ? 28 : 56, y); g.stroke();
+      if (ml % 5 === 0) g.fillText(String(ml), 64, y + 14);
+    }
+    const stex = new THREE.CanvasTexture(sc);
+    stex.colorSpace = THREE.SRGBColorSpace;
+    const scale = new THREE.Mesh(new THREE.PlaneGeometry(0.512, 4.096),
+      new THREE.MeshBasicMaterial({ map: stex, transparent: true, toneMapped: false, depthWrite: false }));
+    scale.position.set(BX + 0.12, 4.6, 0.17);
+    b.scene.add(scale);
+
+    // stopcock with a big clickable handle
+    part(cyl(0.1, 0.5), 0x546e7a, BX, 2.5, 0).rotation.x = Math.PI / 2;
+    const handle = new THREE.Group();
+    handle.position.set(BX, 2.5, 0.32);
+    b.scene.add(handle);
+    const bar = part(rbox(0.8, 0.2, 0.18, 0.05), 0xffb300, 0, 0, 0, handle);
+
+    // conical flask and its contents
+    const flask = glass(part(new THREE.LatheGeometry(
+      [[0, 0], [0.9, 0], [0.9, 0.1], [0.3, 1.6], [0.3, 1.8], [0.34, 1.85]].map(([r, y]) => new THREE.Vector2(r, y)), 48),
+      0x9ecbd8, BX, 0.2, 0));
+    flask.material.side = THREE.DoubleSide;
+    const mix = part(cyl(0.6, 0.8, 0.88), 0xdff3fa, BX, 0.62, 0);
+
+    // falling drops
+    const dropGeo = new THREE.SphereGeometry(0.055, 12, 12);
+    const drops = Array.from({ length: 12 }, () => {
+      const m = part(dropGeo, 0x8fd3ff, BX, 2.1, 0);
+      m.visible = false;
+      return { m, delay: 0, vy: 0, live: false };
+    });
+
+    tag("Burette: NaOH", BX, 7.3, 0);
+    tag("Click the tap", BX + 1.5, 2.5, 0.3);
+    tag("Flask: HCl + indicator", BX + 0.6, 2.7, 0.9);
+
+    const pH = v => {
+      const net = NA - cb * v;                    // mmol H+ left (negative means excess OH-)
+      if (Math.abs(net) < 1e-9) return 7;
+      const conc = Math.abs(net) / (VA + v);
+      return net > 0 ? -Math.log10(conc) : 14 + Math.log10(conc);
+    };
+    const pinkOf = ph => Math.min(1, Math.max(0, (ph - 8.2) / 1.8));
+
+    function start() {
+      cb = Number($("cb").value);
+      used = 0;
+      endV = null;
+      hist = [{ v: 0, ph: pH(0) }];
+      update();
+    }
+
+    function add(ml) {
+      if (used + ml > 50) return;
+      used = Math.round((used + ml) * 100) / 100;
+      const ph = pH(used);
+      hist.push({ v: used, ph });
+      if (endV === null && pinkOf(ph) > 0.5) endV = used;
+      openT = 0.6;
+      const count = ml >= 1 ? 10 : ml >= 0.1 ? 3 : 1;
+      for (let k = 0; k < count; k++) {
+        const d = drops.find(x => !x.live);
+        if (d) Object.assign(d, { live: true, delay: k * 0.07, vy: 0 });
+      }
+      update();
+    }
+
+    function update() {
+      const ph = pH(used), pink = pinkOf(ph);
+      mix.material.color.set(0xdff3fa).lerp(new THREE.Color(0xff2d8f), pink);
+      mix.material.emissive.set(0xff2d8f);
+      mix.material.emissiveIntensity = pink * 0.35;
+      const h = Math.max(0.001, 4 * (1 - used / 50));
+      liquid.scale.y = h / 4;
+      liquid.position.y = 2.6 + h / 2;
+      const colour = pink > 0.5 ? "pink" : pink > 0.05 ? "faint pink" : "colourless";
+      $("calc").textContent = `Burette reading: ${used.toFixed(2)} mL | pH ${ph.toFixed(2)} | flask is ${colour}`;
+      $("gres").textContent = endV === null ? "" :
+        `End point at ${endV.toFixed(2)} mL. NaOH strength = 0.100 M \u00D7 20 mL \u00F7 ${endV.toFixed(2)} mL = ${(NA / endV).toFixed(4)} M`;
+      draw();
+    }
+
+    function draw() {
+      const c = $("graph").getContext("2d");
+      const X = v => 50 + v / 50 * 520, Y = ph => 320 - ph / 14 * 300;
+      c.clearRect(0, 0, 600, 360);
+      c.font = "14px sans-serif";
+      c.fillStyle = c.strokeStyle = "#000";
+      c.beginPath(); c.moveTo(50, 20); c.lineTo(50, 320); c.lineTo(580, 320); c.stroke();
+      c.fillText("pH", 15, 15);
+      c.fillText("Volume of NaOH added (mL)", 380, 355);
+      for (let k = 0; k <= 5; k++) c.fillText(String(k * 10), X(k * 10) - 8, 338);
+      for (let k = 0; k <= 14; k += 2) c.fillText(String(k), 25, Y(k) + 5);
+      c.strokeStyle = "#c62828";
+      c.beginPath();
+      hist.forEach((p, k) => k ? c.lineTo(X(p.v), Y(p.ph)) : c.moveTo(X(p.v), Y(p.ph)));
+      c.stroke();
+    }
+
+    b.grab([bar], () => add(1));
+    $("a1").onclick = () => add(1);
+    $("a01").onclick = () => add(0.1);
+    $("a005").onclick = () => add(0.05);
+    $("reset").onclick = start;
+    $("cb").onchange = start;
+
+    b.loop(dt => {
+      openAmt += ((openT > 0 ? 1 : 0) - openAmt) * Math.min(1, dt * 12);
+      openT -= dt;
+      handle.rotation.z = Math.PI / 2 * (1 - openAmt);
+      for (const d of drops) {
+        if (!d.live) continue;
+        if (d.delay > 0) { d.delay -= dt; continue; }
+        d.m.visible = true;
+        d.vy += 14 * dt;
+        d.m.position.y -= d.vy * dt;
+        if (d.m.position.y < 1.05) { d.live = false; d.m.visible = false; d.m.position.y = 2.1; }
+      }
+    });
+    start();
+  </script>
+</body>
+</html>

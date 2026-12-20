@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flame tests</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Flame tests</h1>
+  <p>Open the air hole for a blue, non-luminous flame. Choose a salt, hold the loop in the flame and note the colour. Then identify the unknown sample. Cobalt glass helps tell potassium from sodium.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <label>Sample <select id="sample"></select></label>
+    <label><input type="checkbox" id="air" checked> Air hole open</label>
+    <label><input type="checkbox" id="cobalt"> Cobalt glass</label>
+  </p>
+  <p><button id="hold">Hold in flame</button> <button id="rec">Record observation</button> <button id="reveal">Reveal unknown</button></p>
+  <table><thead><tr><th>Sample</th><th>Flame colour</th></tr></thead><tbody id="rows"></tbody></table>
+  <p id="gres" role="status"></p>
+  <h2>Viva questions</h2>
+  <details><summary>Why must the flame be non-luminous?</summary>
+    A luminous yellow flame has glowing soot that hides the colour from the metal ion.</details>
+  <details><summary>Why is the wire cleaned with concentrated HCl first?</summary>
+    It removes old salts. The chlorides of the metals are also volatile, so they show their colour readily.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0, 4, 8], target: [0, 2.2, 0] });
+    const { part, box, cyl, glass } = b;
+
+    const SALTS = [
+      ["Sodium chloride", 0xffb300, "golden yellow"],
+      ["Potassium chloride", 0xb388ff, "lilac"],
+      ["Calcium chloride", 0xff5722, "brick red"],
+      ["Copper sulphate", 0x26d9a0, "bluish green"],
+      ["Strontium chloride", 0xe91e63, "crimson"],
+      ["Barium chloride", 0x9ccc65, "apple green"]
+    ];
+    const unknown = Math.floor(Math.random() * SALTS.length);
+    let data = [], inFlame = false, tint = 0, shown = "";
+    $("sample").innerHTML = SALTS.map((s, k) => `<option value="${k}">${s[0]}</option>`).join("")
+      + '<option value="u">Unknown sample</option>';
+    const cur = () => $("sample").value === "u" ? unknown : Number($("sample").value);
+
+    part(box(10, 0.3, 5), 0x8a5a36, 0, -0.15, 0);
+    part(cyl(0.7, 0.2), 0x546e7a, 0, 0.1, 0);
+    part(cyl(0.16, 1.5), 0x90a4ae, 0, 1, 0);
+    const hole = part(box(0.36, 0.25, 0.36), 0x212121, 0, 0.6, 0);
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2, 24), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55 }));
+    outer.position.y = 2.75;
+    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.2, 1, 24), new THREE.MeshBasicMaterial({ color: 0x1a5cff, transparent: true, opacity: 0.8 }));
+    inner.position.y = 2.2;
+    const glow = new THREE.PointLight(0xffffff, 0, 12);
+    glow.position.set(0, 3, 0.8);
+    b.scene.add(outer, inner, glow);
+
+    const wire = new THREE.Group();
+    wire.position.set(3.5, 2.6, 0);
+    b.scene.add(wire);
+    part(cyl(0.03, 3.6), 0xcfd8dc, 1.8, 0, 0, wire).rotation.z = Math.PI / 2;
+    part(new THREE.SphereGeometry(0.1, 12, 12), 0xffffff, 0, 0, 0, wire);
+    part(box(0.6, 0.2, 0.2), 0x212121, 3.6, 0, 0, wire);
+    const plate = glass(part(box(3, 3.6, 0.05), 0x1a3cff, 0, 2.2, 2));
+
+    const seen = () => {
+      const k = cur();
+      if (!$("air").checked) return "yellow (luminous: unclear)";
+      if (tint < 0.8) return "pale blue (no colour yet)";
+      if ($("cobalt").checked) return k === 0 ? "no colour" : k === 1 ? "crimson-violet" : "faint blue-green";
+      return SALTS[k][2];
+    };
+
+    b.loop(dt => {
+      const open = $("air").checked, cobalt = $("cobalt").checked, k = cur();
+      hole.visible = open;
+      plate.visible = cobalt;
+      wire.position.x += ((inFlame ? 0 : 3.5) - wire.position.x) * Math.min(1, dt * 3);
+      const inside = wire.position.x < 0.5;
+      tint += ((inFlame && inside ? 1 : 0) - tint) * Math.min(1, dt * 1.5);
+      const base = new THREE.Color(open ? 0x3d7bff : 0xffc23d);
+      const salt = cobalt ? (k === 0 ? null : k === 1 ? 0xd1458f : 0x5c7cff) : SALTS[k][1];
+      const col = salt === null || !open ? base : base.lerp(new THREE.Color(salt), tint);
+      outer.material.color.copy(col);
+      glow.color.copy(col);
+      glow.intensity = open ? 2 + 8 * tint : 6;
+      const flick = 1 + Math.sin(performance.now() / 70) * 0.03;
+      outer.scale.set(1, (open ? 0.75 : 1.1) * flick, 1);
+      outer.position.y = 1.75 + outer.scale.y;
+      inner.visible = open;
+      const text = !open && inFlame ? "Luminous flame: soot hides the colour. Open the air hole."
+        : `Flame colour seen: ${seen()}`;
+      if (text !== shown) { shown = text; $("calc").textContent = text; }
+    });
+
+    $("hold").onclick = () => { inFlame = !inFlame; $("hold").textContent = inFlame ? "Take out" : "Hold in flame"; };
+    $("sample").onchange = () => { inFlame = false; $("hold").textContent = "Hold in flame"; };
+    $("rec").onclick = () => {
+      if (tint < 0.8 || !$("air").checked) { $("gres").textContent = "Hold the loop in a blue flame until the colour appears, then record."; return; }
+      $("gres").textContent = "";
+      data.push({ name: $("sample").value === "u" ? "Unknown sample" : SALTS[cur()][0], colour: seen() });
+      $("rows").innerHTML = data.map(d => `<tr><td>${d.name}</td><td>${d.colour}</td></tr>`).join("");
+    };
+    $("reveal").onclick = () => { $("gres").textContent = `The unknown sample is ${SALTS[unknown][0]}.`; };
+  </script>
+</body>
+</html>

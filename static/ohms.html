@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ohm's law 3D lab</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Ohm's law</h1>
+  <p>Drag empty space to rotate and scroll to zoom. Click the switch. Drag the <b style="color:#e53935">red knob</b> to change voltage and the <b style="color:#1e88e5">blue knob</b> to change resistance. The glowing dots show the current.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <button id="sw">Close switch</button>
+    <label>Voltage <input type="range" id="emf" min="0.5" max="6" step="0.5" value="0.5"></label>
+    <label>Resistance <input type="range" id="rr" min="1" max="20" step="1" value="5"></label>
+  </p>
+  <p>
+    <button id="rec">Record reading</button>
+    <button id="reset">Reset</button>
+    <span id="out" role="status"></span>
+  </p>
+  <p><i>Try this: keep R fixed and double V. What happens to I? Then keep V fixed and double R.</i></p>
+  <table><thead><tr><th>R (ohm)</th><th>V (volt)</th><th>I (ampere)</th><th>V / I (ohm)</th></tr></thead><tbody id="rows"></tbody></table>
+  <canvas id="graph" width="600" height="360"></canvas>
+
+  <h2>Viva questions</h2>
+  <details><summary>State Ohm's law.</summary>
+    At constant temperature and physical conditions, current is proportional to potential difference.</details>
+  <details><summary>What stays the same in the V / I column?</summary>
+    For one resistor, V / I is constant. It is the resistance.</details>
+  <details><summary>How is a voltmeter connected?</summary>In parallel, and it has very high resistance.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0, 9.5, 11], target: [0, 0.3, 0.4], bloom: true });
+    const { part, box, rbox, cyl, screen, label, tag, instrument, cable, flow, grab, loop } = b;
+
+    let volts = 0.5, ohms = 5, on = false, now = { r: 5, v: 0, i: 0 }, data = [];
+
+    part(box(14, 0.3, 9), 0x8a5a36, 0, -0.15, 0.3);
+    const post = (x, z) => { part(cyl(0.12, 0.22), 0xc9a227, x, 0.3, z).rotation.z = Math.PI / 2; };
+
+    // power supply with the voltage knob
+    part(rbox(2.2, 1.2, 1.8), 0x37474f, -4.5, 0.6, 0);
+    const supply = screen(1.3, 0.8, -4.5, 0.62, 0.91);
+    const knob = part(cyl(0.45, 0.4), 0xe53935, -4.5, 1.4, 0);
+    part(box(0.1, 0.05, 0.45), 0xffffff, 0, 0.23, -0.22, knob);
+    knob.userData.act = "volts";
+    part(cyl(0.12, 0.3), 0xd32f2f, -3.3, 0.3, -0.5).rotation.z = Math.PI / 2;
+    part(cyl(0.12, 0.3), 0x212121, -3.3, 0.3, 0.5).rotation.z = Math.PI / 2;
+
+    // switch
+    const base = part(rbox(1.4, 0.3, 0.7), 0xeceff1, -2, 0.15, -2.6);
+    const pivot = new THREE.Group();
+    pivot.position.set(-2.5, 0.4, -2.6);
+    b.scene.add(pivot);
+    const lever = part(rbox(1, 0.12, 0.25, 0.05), 0xffb300, 0.5, 0, 0, pivot);
+    base.userData.act = lever.userData.act = "switch";
+    post(-2.7, -2.6); post(-1.3, -2.6);
+
+    // meters and the variable resistor with the resistance knob
+    const ammeter = instrument("AMMETER", "A", 1.6, -2.6);
+    const voltmeter = instrument("VOLTMETER", "V", 2, 3.4);
+    const res = part(rbox(2, 0.8, 1.1), 0xd7b98e, 2, 0.4, 1);
+    const resLabel = screen(1, 0.62, 2, 0.4, 1.56);
+    const rknob = part(cyl(0.3, 0.3), 0x1e88e5, 2, 0.95, 1);
+    part(box(0.08, 0.05, 0.3), 0xffffff, 0, 0.17, -0.15, rknob);
+    rknob.userData.act = "ohms";
+    post(1, 1); post(3, 1);
+
+    // cables: main circuit (series) and the voltmeter branch (parallel)
+    const at = pts => pts.map(([x, z]) => [x, 0.3, z]);
+    const path = cable(at([[-3.3, -0.5], [-3, -0.5], [-3, -2.6], [-2.7, -2.6], [-1.3, -2.6], [0.6, -2.6],
+      [2.6, -2.6], [4.8, -2.6], [4.8, 1], [3, 1], [1, 1], [-3, 1], [-3, 0.5], [-3.3, 0.5]]), 0xd84315);
+    cable(at([[1, 1], [0.3, 1], [0.3, 3.4], [1, 3.4]]), 0x1e88e5);
+    cable(at([[3, 1], [3.7, 1], [3.7, 3.4], [3, 3.4]]), 0x1e88e5);
+    const electrons = flow(path, 40);
+
+    tag("Power supply", -4.5, 2.5, 0);
+    tag("Switch", -2, 1.2, -2.6);
+    tag("Ammeter (in series)", 1.6, 2.4, -2.6);
+    tag("Variable resistor", 2, 2, 1);
+    tag("Voltmeter (in parallel)", 2, 2.4, 3.4);
+
+    function update() {
+      now = { r: ohms, v: on ? volts : 0, i: on ? Number((volts / ohms).toFixed(3)) : 0 };
+      ammeter(now.i, [1, 2, 5, 10].find(m => m >= now.i));
+      voltmeter(now.v, 6);
+      supply(c => label(c, volts.toFixed(1) + " V"));
+      resLabel(c => label(c, ohms + " \u03A9"));
+      knob.rotation.y = -(volts - 3.25) * 0.8;
+      rknob.rotation.y = -(ohms - 10.5) * 0.22;
+      pivot.rotation.z = on ? 0 : 0.7;
+      res.material.emissive.setRGB(1, 0.25, 0.05);
+      res.material.emissiveIntensity = Math.min(1, Math.sqrt(now.v * now.i / 36)) * 2.5;
+      $("emf").value = volts;
+      $("rr").value = ohms;
+      $("sw").textContent = on ? "Open switch" : "Close switch";
+      $("calc").textContent = on
+        ? `V = ${volts.toFixed(1)} V, R = ${ohms} \u03A9, so I = V \u00F7 R = ${now.i.toFixed(3)} A`
+        : "The switch is open, so no current flows. Close the switch.";
+    }
+
+    const setVolts = v => {
+      const n = Math.min(6, Math.max(0.5, Math.round(v * 2) / 2));
+      if (n !== volts) { volts = n; update(); }
+    };
+    const setOhms = r => {
+      const n = Math.min(20, Math.max(1, Math.round(r)));
+      if (n !== ohms) { ohms = n; update(); }
+    };
+
+    grab([knob, rknob, base, lever],
+      o => {
+        const act = o.userData.act;
+        if (act === "switch") { on = !on; update(); return null; }
+        return act === "volts" ? volts : ohms;
+      },
+      (o, dx, dy, start) => {
+        const act = o.userData.act;
+        if (act === "volts") setVolts(start + dx / 30);
+        else if (act === "ohms") setOhms(start + dx / 15);
+      });
+
+    function draw() {
+      $("rows").innerHTML = data.map(d =>
+        `<tr><td>${d.r}</td><td>${d.v}</td><td>${d.i}</td><td>${(d.v / d.i).toFixed(2)}</td></tr>`).join("");
+      const c = $("graph").getContext("2d");
+      c.clearRect(0, 0, 600, 360);
+      c.font = "14px sans-serif";
+      c.strokeStyle = c.fillStyle = "#000";
+      c.beginPath(); c.moveTo(50, 20); c.lineTo(50, 320); c.lineTo(580, 320); c.stroke();
+      c.fillText("V (V)", 8, 15);
+      c.fillText("I (A)", 540, 355);
+      const max = Math.max(0.1, ...data.map(d => d.i)) * 1.1;
+      const X = i => 50 + i / max * 520, Y = v => 320 - v / 6 * 290;
+      for (let k = 0; k <= 5; k++) {
+        c.fillText((max * k / 5).toFixed(2), 40 + k * 104, 338);
+        c.fillText((6 * k / 5).toFixed(1), 18, 325 - k * 58);
+      }
+      [...new Set(data.map(d => d.r))].forEach((r, n) => {
+        const pts = data.filter(d => d.r === r).sort((a, z) => a.v - z.v);
+        c.strokeStyle = c.fillStyle = `hsl(${r * 17}, 70%, 40%)`;
+        c.beginPath(); c.moveTo(X(0), Y(0));
+        pts.forEach(d => c.lineTo(X(d.i), Y(d.v)));
+        c.stroke();
+        pts.forEach(d => { c.beginPath(); c.arc(X(d.i), Y(d.v), 4, 0, 7); c.fill(); });
+        c.fillText(`R = ${r} \u03A9`, 490, 40 + n * 18);
+      });
+    }
+
+    $("sw").onclick = () => { on = !on; update(); };
+    $("emf").oninput = () => setVolts(Number($("emf").value));
+    $("rr").oninput = () => setOhms(Number($("rr").value));
+    $("rec").onclick = () => {
+      if (!on) { $("out").textContent = "Close the switch first."; return; }
+      if (!data.some(d => d.v === now.v && d.r === now.r)) data.push(now);
+      $("out").textContent = `Readings recorded: ${data.length}`;
+      draw();
+    };
+    $("reset").onclick = () => { data = []; $("out").textContent = ""; draw(); };
+
+    update();
+    draw();
+    loop(dt => electrons(dt, 0.04 + 0.08 * Math.sqrt(now.i), on));
+  </script>
+</body>
+</html>

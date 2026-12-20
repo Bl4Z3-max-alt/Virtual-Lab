@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Onion peel mount</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <style> #view { width: 100%; max-width: 360px; border-radius: 50%; border: 6px solid #263238; background: #fff; } </style>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Onion peel mount</h1>
+  <p>Prepare a temporary mount step by step, then view it under the microscope.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <label>Stain <select id="stain"><option value="iodine">Iodine solution</option><option value="safranin">Safranin</option><option value="none">No stain (water only)</option></select></label>
+    <button id="next"></button> <button id="reset">Start again</button>
+  </p>
+  <div id="scope" hidden>
+    <p>
+      <label>Magnification <select id="mag"><option value="4">4x</option><option value="10" selected>10x</option><option value="40">40x</option></select></label>
+      <label>Focus <input type="range" id="focus" min="0" max="100" value="5" style="width:220px"></label>
+      <label><input type="checkbox" id="lab"> Show labels</label>
+    </p>
+    <canvas id="view" width="320" height="320"></canvas>
+  </div>
+  <h2>Viva questions</h2>
+  <details><summary>Why is the peel taken from the inner surface of the scale leaf?</summary>
+    It is a thin, single layer of cells, so light passes through it and the cells can be seen clearly.</details>
+  <details><summary>Why is the cover slip lowered at an angle?</summary>
+    This pushes the air out and stops bubbles being trapped, which would spoil the view.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0, 4.5, 8], target: [0, 1.4, 0.5] });
+    const { part, box, cyl, glass } = b;
+
+    const STEPS = [
+      "Peel a thin, transparent layer from the inner surface of an onion scale leaf.",
+      "Place the peel flat on a clean slide, in a drop of water.",
+      "Add a drop of the stain you chose.",
+      "Lower a cover slip slowly at an angle, so no air bubbles are trapped.",
+      "Place the slide on the microscope stage."
+    ];
+    const STAINS = {
+      iodine: { wall: "#7a5314", nuc: "#9c5a0b", cyto: "rgba(244,205,110,.55)", drop: 0xd9a43b },
+      safranin: { wall: "#c2185b", nuc: "#a50f45", cyto: "rgba(244,143,177,.4)", drop: 0xe05a8a },
+      none: { wall: "#b5b5b5", nuc: "#c9c9c9", cyto: "rgba(0,0,0,.03)", drop: 0xcfe8f5 }
+    };
+    let step = 0, stain = "iodine", sharp = 30 + Math.random() * 40;
+
+    part(box(12, 0.3, 6), 0x8a5a36, 0, -0.15, 1);
+    const bulb = part(new THREE.SphereGeometry(0.7, 24, 16), 0xb86bd0, -4, 0.7, 2);
+    bulb.scale.y = 1.15;
+    part(box(2.2, 0.3, 1.5), 0x37474f, 2.5, 0.15, 0);
+    part(cyl(0.15, 3.2), 0x546e7a, 1.7, 1.9, 0);
+    part(cyl(0.22, 1.6), 0x37474f, 2.5, 2.8, 0);
+    part(cyl(0.14, 0.5), 0x212121, 2.5, 3.85, 0);
+    part(box(1.6, 0.1, 1.2), 0x546e7a, 2.5, 1.6, 0);
+
+    const slide = new THREE.Group();
+    slide.position.set(-1.2, 0.05, 2);
+    b.scene.add(slide);
+    glass(part(box(1.5, 0.05, 0.6), 0x9ecbd8, 0, 0, 0, slide));
+    const peel = part(box(0.7, 0.02, 0.3), 0xf3e5f5, 0, 0.04, 0, slide);
+    const drop = part(new THREE.SphereGeometry(0.2, 16, 8), 0xcfe8f5, 0, 0.06, 0, slide);
+    drop.scale.y = 0.3;
+    const cover = glass(part(box(0.9, 0.03, 0.45), 0xffffff, 0, 0.1, 0, slide));
+
+    function show() {
+      peel.visible = drop.visible = step >= 2;
+      cover.visible = step >= 4;
+      bulb.visible = step < 1 || true;
+      if (step >= 3) { drop.material.color.set(STAINS[stain].drop); peel.material.color.set(STAINS[stain].drop); }
+      $("next").hidden = step >= 5;
+      $("next").textContent = `Do step ${step + 1}`;
+      $("scope").hidden = step < 5;
+      $("calc").textContent = step < 5 ? `Step ${step + 1}: ${STEPS[step]}` : "Slide in place. Use the focus slider to get a sharp image.";
+      drawView();
+    }
+
+    b.loop(dt => {
+      const f = Math.min(1, dt * 3), to = step >= 5 ? [2.5, 1.68, 0] : [-1.2, 0.05, 2];
+      slide.position.x += (to[0] - slide.position.x) * f;
+      slide.position.y += (to[1] - slide.position.y) * f;
+      slide.position.z += (to[2] - slide.position.z) * f;
+    });
+
+    const rnd = (a, c) => { const s = Math.sin(a * 127.1 + c * 311.7) * 43758.5453; return s - Math.floor(s); };
+
+    function drawView() {
+      if (step < 5) return;
+      const c = $("view").getContext("2d"), sc = Number($("mag").value) / 10, st = STAINS[stain];
+      const cw = 70 * sc, ch = 34 * sc, blur = Math.abs(Number($("focus").value) - sharp) / 5;
+      c.clearRect(0, 0, 320, 320);
+      c.save();
+      c.beginPath(); c.arc(160, 160, 160, 0, 7); c.clip();
+      c.fillStyle = "#fffdf5"; c.fillRect(0, 0, 320, 320);
+      c.filter = `blur(${blur}px)`;
+      const rows = Math.ceil(160 / ch) + 1, cols = Math.ceil(160 / cw) + 2, parts = {};
+      for (let r = -rows; r <= rows; r++) for (let q = -cols; q <= cols; q++) {
+        const x = 160 + q * cw + (r % 2 ? cw / 2 : 0), y = 160 + r * ch;
+        const nx = x - cw * 0.28 + (rnd(r, q) - 0.5) * cw * 0.1, ny = y + (rnd(q, r) - 0.5) * ch * 0.2;
+        c.fillStyle = st.cyto; c.fillRect(x - cw / 2, y - ch / 2, cw, ch);
+        c.strokeStyle = st.wall; c.lineWidth = Math.max(1, 2 * sc);
+        c.strokeRect(x - cw / 2, y - ch / 2, cw, ch);
+        c.fillStyle = "rgba(255,255,255,.7)";
+        c.beginPath(); c.ellipse(x + cw * 0.1, y, cw * 0.28, ch * 0.3, 0, 0, 7); c.fill();
+        c.fillStyle = st.nuc;
+        c.beginPath(); c.arc(nx, ny, ch * 0.17, 0, 7); c.fill();
+        if (r === 0 && q === 0) Object.assign(parts, { x, y, nx, ny });
+      }
+      c.filter = "none";
+      if ($("lab").checked) {
+        const L = [["Cell wall", parts.x - cw / 2, parts.y, 8, 24], ["Nucleus", parts.nx, parts.ny, 8, 304],
+                   ["Vacuole", parts.x + cw * 0.1, parts.y, 215, 24], ["Cytoplasm", parts.x + cw * 0.4, parts.y + ch * 0.3, 205, 304]];
+        c.font = "bold 15px sans-serif"; c.strokeStyle = "#000"; c.fillStyle = "#000"; c.lineWidth = 1;
+        L.forEach(([t, px, py, tx, ty]) => {
+          c.beginPath(); c.moveTo(tx + 30, ty - 5); c.lineTo(px, py); c.stroke();
+          c.fillText(t, tx, ty);
+        });
+      }
+      c.restore();
+    }
+
+    $("next").onclick = () => {
+      if (step === 2) stain = $("stain").value;
+      step++;
+      show();
+    };
+    $("reset").onclick = () => { step = 0; sharp = 30 + Math.random() * 40; $("focus").value = 5; show(); };
+    ["mag", "focus", "lab"].forEach(id => $(id).oninput = drawView);
+    show();
+  </script>
+</body>
+</html>

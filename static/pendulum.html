@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simple pendulum</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Simple pendulum</h1>
+  <p>Choose a length and press Start. The stopwatch times 20 oscillations, as you would in the lab. Record, then try other lengths to find g.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status">Press Start.</p>
+  <p>
+    <label>Length <input type="range" id="len" min="20" max="100" step="10" value="50"> <span id="lv">50 cm</span></label>
+    <label>Speed <select id="spd"><option value="1">1x</option><option value="5" selected>5x</option><option value="10">10x</option></select></label>
+  </p>
+  <p><button id="go">Start</button> <button id="rec">Record</button> <button id="clear">Clear table</button></p>
+  <table><thead><tr><th>L (cm)</th><th>t for 20 (s)</th><th>T (s)</th><th>T&sup2; (s&sup2;)</th><th>g (m/s&sup2;)</th></tr></thead><tbody id="rows"></tbody></table>
+  <canvas id="graph" width="600" height="360"></canvas>
+  <p id="gres" role="status"></p>
+  <h2>Viva questions</h2>
+  <details><summary>Why is the release angle kept small?</summary>
+    The T = 2&pi;&radic;(L/g) formula holds only for small angles, about 10&deg; or less.</details>
+  <details><summary>What does the L vs T&sup2; graph look like?</summary>
+    A straight line through the origin. Its slope is T&sup2;/L = 4&pi;&sup2;/g.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0.5, 4, 12], target: [0.8, 2.8, 0] });
+    const { part, box, rbox, cyl, screen, label, tag } = b;
+
+    const G = 9.8, K = 4, TOP = 5.6, REL = 10 * Math.PI / 180;
+    const PIV = new THREE.Vector3(0, TOP - 0.3, 0);
+    let L = 0.5, th = REL, w = 0, running = false, t = 0, t0 = 0, n = 0, result = null, data = [], shown = "";
+
+    part(box(14, 0.3, 6), 0x8a5a36, 0, -0.15, 0);
+
+    // retort stand with a cork clamp
+    part(rbox(2.6, 0.25, 1.6, 0.08), 0x37474f, -1.3, 0.125, 0);
+    part(cyl(0.07, TOP), 0x90a4ae, -1.3, TOP / 2, 0);
+    part(rbox(0.4, 0.4, 0.4, 0.06), 0x546e7a, -1.3, TOP, 0);
+    part(cyl(0.06, 1.7), 0x90a4ae, -0.45, TOP, 0).rotation.z = Math.PI / 2;
+    part(rbox(0.26, 0.3, 0.26, 0.05), 0xc49a6c, 0, TOP - 0.15, 0);
+
+    // bob, thread, ghost marker at the release angle, and a plumb line
+    const bob = part(new THREE.SphereGeometry(0.25, 32, 32), 0xcfd8dc);
+    const ghost = new THREE.Mesh(new THREE.SphereGeometry(0.25, 24, 24),
+      new THREE.MeshStandardMaterial({ color: 0xffb300, transparent: true, opacity: 0.18 }));
+    const thread = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1, 6), new THREE.MeshBasicMaterial({ color: 0xf5f5f5 }));
+    b.scene.add(ghost, thread);
+    const plumb = part(box(0.02, 4.4, 0.02), 0xffffff, 0, PIV.y - 2.2, 0);
+    plumb.material.transparent = true;
+    plumb.material.opacity = 0.25;
+    plumb.castShadow = false;
+
+    // metre scale next to the string, 0 cm at the pivot
+    const rc = document.createElement("canvas");
+    rc.width = 96;
+    rc.height = 640;
+    const rg = rc.getContext("2d");
+    rg.fillStyle = "#f2e6b8";
+    rg.fillRect(0, 0, 96, 640);
+    rg.fillStyle = rg.strokeStyle = "#222";
+    rg.font = "bold 22px sans-serif";
+    for (let cm = 0; cm <= 100; cm += 5) {
+      const y = 20 + cm * 6;
+      rg.beginPath(); rg.moveTo(96, y); rg.lineTo(96 - (cm % 10 ? 18 : 34), y); rg.stroke();
+      if (cm % 10 === 0) rg.fillText(String(cm), 8, y + 7);
+    }
+    const rt = new THREE.CanvasTexture(rc);
+    rt.colorSpace = THREE.SRGBColorSpace;
+    const ruler = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 4.267), new THREE.MeshBasicMaterial({ map: rt }));
+    ruler.position.set(-0.95, PIV.y - 2, 0.05);
+    b.scene.add(ruler);
+
+    // bench stopwatch
+    part(rbox(2.4, 1.3, 0.4, 0.1), 0x263238, 3.6, 0.65, 0.5);
+    const watch = screen(2.1, 1, 3.6, 0.7, 0.71);
+
+    tag("Retort stand", -1.3, TOP + 0.8, 0);
+    tag("Metre scale (cm)", -0.95, 0.5, 0.3);
+    tag("Stopwatch", 3.6, 1.7, 0.5);
+
+    const UP = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3();
+    function place() {
+      const r = L * K;
+      bob.position.set(r * Math.sin(th), PIV.y - r * Math.cos(th), 0);
+      ghost.position.set(r * Math.sin(REL), PIV.y - r * Math.cos(REL), 0);
+      dir.subVectors(bob.position, PIV);
+      const len = dir.length();
+      thread.position.copy(PIV).addScaledVector(dir, 0.5);
+      thread.scale.set(1, len, 1);
+      thread.quaternion.setFromUnitVectors(UP, dir.normalize());
+    }
+
+    function show() {
+      const secs = result ?? (n > 0 ? t - t0 : 0);
+      const done = Math.max(0, Math.min(20, n - 1));
+      const key = secs.toFixed(2) + done;
+      if (key === shown) return;
+      shown = key;
+      watch(c => {
+        label(c, secs.toFixed(2) + " s", 44);
+        c.font = "20px sans-serif";
+        c.fillText("oscillations: " + done, 128, 140);
+      });
+    }
+
+    function reset() { running = false; th = REL; w = 0; n = 0; t = 0; result = null; }
+
+    $("go").onclick = () => { reset(); running = true; $("calc").textContent = "Timing..."; };
+    $("len").oninput = () => {
+      L = $("len").value / 100;
+      $("lv").textContent = $("len").value + " cm";
+      reset();
+    };
+
+    $("rec").onclick = () => {
+      if (result === null) { $("calc").textContent = "Press Start and wait for 20 oscillations first."; return; }
+      const cm = Number($("len").value);
+      data = data.filter(d => d.cm !== cm).concat({ cm, t: result }).sort((a, c) => a.cm - c.cm);
+      draw();
+    };
+    $("clear").onclick = () => { data = []; draw(); };
+
+    function draw() {
+      const g = d => 4 * Math.PI ** 2 * (d.cm / 100) / (d.t / 20) ** 2;
+      $("rows").innerHTML = data.map(d => {
+        const T = d.t / 20;
+        return `<tr><td>${d.cm}</td><td>${d.t.toFixed(2)}</td><td>${T.toFixed(3)}</td><td>${(T * T).toFixed(3)}</td><td>${g(d).toFixed(2)}</td></tr>`;
+      }).join("");
+      const c = $("graph").getContext("2d");
+      const X = cm => 50 + cm / 100 * 520, Y = s => 320 - s / 4.5 * 290;
+      c.clearRect(0, 0, 600, 360);
+      c.font = "14px sans-serif";
+      c.fillStyle = c.strokeStyle = "#000";
+      c.beginPath(); c.moveTo(50, 20); c.lineTo(50, 320); c.lineTo(580, 320); c.stroke();
+      c.fillText("T\u00B2 (s\u00B2)", 8, 15);
+      c.fillText("L (cm)", 530, 355);
+      for (let k = 0; k <= 5; k++) c.fillText(String(k * 20), X(k * 20) - 8, 338);
+      for (let k = 0; k <= 4; k++) c.fillText(String(k), 30, Y(k) + 5);
+      data.forEach(d => { c.beginPath(); c.arc(X(d.cm), Y((d.t / 20) ** 2), 4, 0, 7); c.fill(); });
+      if (data.length >= 2) {
+        const slope = data.reduce((s, d) => s + d.cm / 100 * (d.t / 20) ** 2, 0) / data.reduce((s, d) => s + (d.cm / 100) ** 2, 0);
+        c.strokeStyle = "#c62828";
+        c.beginPath(); c.moveTo(X(0), Y(0)); c.lineTo(X(100), Y(slope)); c.stroke();
+        $("gres").textContent = `Slope = ${slope.toFixed(3)} s\u00B2/m, so g = 4\u03C0\u00B2 \u00F7 slope = ${(4 * Math.PI ** 2 / slope).toFixed(2)} m/s\u00B2`;
+      } else $("gres").textContent = "Record at least 2 lengths to see the graph slope and g.";
+    }
+
+    b.loop(dt => {
+      if (running) {
+        const h = 0.002, steps = Math.round(dt * Number($("spd").value) / h);
+        for (let s = 0; s < steps; s++) {
+          const prev = th;
+          w -= (G / L) * Math.sin(th) * h;
+          th += w * h;
+          t += h;
+          if (prev > 0 && th <= 0) {
+            n++;
+            if (n === 1) t0 = t;
+            if (n === 21) {
+              result = t - t0;
+              running = false;
+              $("calc").textContent = `20 oscillations took ${result.toFixed(2)} s, so T = ${(result / 20).toFixed(3)} s. Press Record.`;
+              break;
+            }
+          }
+        }
+      }
+      place();
+      show();
+    });
+    draw();
+  </script>
+</body>
+</html>

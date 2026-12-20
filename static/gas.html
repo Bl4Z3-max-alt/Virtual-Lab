@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gas particles</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Gas particles: temperature and pressure</h1>
+  <p>80 gas particles bounce around inside a cylinder. Heat the gas or push the piston (drag the grey plate, or use the sliders). Blue particles are slow and red ones are fast. Pressure comes from particles hitting the walls.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <label>Temperature <input type="range" id="tt" min="100" max="600" step="25" value="300" style="width:220px"></label>
+    <label>Piston <input type="range" id="vv" min="2" max="8" step="0.25" value="5" style="width:220px"></label>
+  </p>
+  <p><button id="rec">Record</button> <button id="clear">Clear</button></p>
+  <table><thead><tr><th>T (K)</th><th>V</th><th>P</th><th>P &times; V</th><th>P &times; V / T</th></tr></thead><tbody id="rows"></tbody></table>
+  <p><i>This models an ideal gas: the particles only collide with the walls, not with each other. Values are in simulation units.</i></p>
+  <h2>Viva questions</h2>
+  <details><summary>Why does pressure rise when the gas is compressed at constant temperature?</summary>
+    The particles travel a shorter distance between wall hits, so they hit the walls more often. This is Boyle's law: P &times; V stays constant.</details>
+  <details><summary>Why does pressure rise when the gas is heated at constant volume?</summary>
+    The particles move faster, so they hit the walls more often and harder.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0, 4.5, 11], target: [0, 2, 0] });
+    const { part, box, cyl, glass } = b;
+
+    const N = 80, C = 0.115, W = 3, OX = -4, OY = 0.5, OZ = -1.5;
+    const pos = new Float32Array(N * 3), vel = new Float32Array(N * 3);
+    let T = 300, Lx = 5, P = 0, acc = 0, win = 0, data = [];
+    const gauss = () => (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73;
+    for (let k = 0; k < N; k++) {
+      pos[3 * k] = Math.random() * Lx; pos[3 * k + 1] = Math.random() * W; pos[3 * k + 2] = Math.random() * W;
+      for (let a = 0; a < 3; a++) vel[3 * k + a] = gauss() * C * Math.sqrt(T);
+    }
+
+    part(box(14, 0.3, 6), 0x8a5a36, 0, -0.15, 0);
+    part(cyl(0.3, 0.3), 0x546e7a, -1, 0.15, 0);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1, 16), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.8 }));
+    flame.position.set(-1, 0.45, 0);
+    b.scene.add(flame);
+    const tube = part(box(1, 1, 1), 0x9ecbd8);
+    glass(tube);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xcfd8dc }));
+    b.scene.add(edges);
+    const plate = part(box(0.2, 3.3, 3.3), 0x90a4ae);
+    const handle = part(box(0.3, 0.7, 0.7), 0xe53935);
+
+    const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 10, 10), new THREE.MeshBasicMaterial(), N);
+    b.scene.add(balls);
+    const dummy = new THREE.Object3D(), col = new THREE.Color();
+
+    function setT(x) {
+      const f = Math.sqrt(x / T);
+      for (let k = 0; k < N * 3; k++) vel[k] *= f;
+      T = x; acc = 0; win = 0;
+      $("tt").value = x;
+    }
+    function setLx(x) {
+      Lx = Math.min(8, Math.max(2, Math.round(x * 4) / 4));
+      for (let k = 0; k < N; k++) if (pos[3 * k] > Lx) pos[3 * k] = Math.random() * Lx;
+      acc = 0; win = 0;
+      $("vv").value = Lx;
+    }
+    const ideal = () => N * C * C * T / (Lx * W * W);
+
+    b.grab([plate, handle], () => Lx, (o, dx, dy, start) => setLx(start + dx / 55));
+    $("tt").oninput = () => setT(Number($("tt").value));
+    $("vv").oninput = () => setLx(Number($("vv").value));
+    $("rec").onclick = () => {
+      if (!P) return;
+      data.push({ T, V: Lx * W * W, P });
+      $("rows").innerHTML = data.map(d =>
+        `<tr><td>${d.T}</td><td>${d.V.toFixed(1)}</td><td>${d.P.toFixed(2)}</td><td>${(d.P * d.V).toFixed(1)}</td><td>${(d.P * d.V / d.T).toFixed(3)}</td></tr>`).join("");
+    };
+    $("clear").onclick = () => { data = []; $("rows").innerHTML = ""; };
+
+    b.loop(dt => {
+      const lim = [Lx, W, W];
+      for (let k = 0; k < N; k++) {
+        for (let a = 0; a < 3; a++) {
+          const i = 3 * k + a;
+          pos[i] += vel[i] * dt;
+          if (pos[i] < 0) { pos[i] = -pos[i]; vel[i] = Math.abs(vel[i]); acc += 2 * vel[i]; }
+          else if (pos[i] > lim[a]) { pos[i] = 2 * lim[a] - pos[i]; vel[i] = -Math.abs(vel[i]); acc += -2 * vel[i]; }
+        }
+        dummy.position.set(OX + pos[3 * k], OY + pos[3 * k + 1], OZ + pos[3 * k + 2]);
+        dummy.updateMatrix();
+        balls.setMatrixAt(k, dummy.matrix);
+        const sp = Math.hypot(vel[3 * k], vel[3 * k + 1], vel[3 * k + 2]) / (C * Math.sqrt(T) * 2.2);
+        balls.setColorAt(k, col.setHSL(0.65 - 0.65 * Math.min(1, sp), 0.9, 0.5));
+      }
+      balls.instanceMatrix.needsUpdate = true;
+      balls.instanceColor.needsUpdate = true;
+
+      win += dt;
+      if (win >= 0.5) {
+        const Pn = acc / (win * (2 * W * W + 4 * W * Lx));
+        P = P ? 0.6 * P + 0.4 * Pn : Pn;
+        acc = 0; win = 0;
+        $("calc").textContent = `T = ${T} K, V = ${(Lx * W * W).toFixed(1)}, measured P = ${P.toFixed(2)} (ideal gas formula: ${ideal().toFixed(2)})`;
+      }
+      tube.scale.set(Lx, W, W);
+      tube.position.set(OX + Lx / 2, OY + W / 2, 0);
+      edges.scale.copy(tube.scale);
+      edges.position.copy(tube.position);
+      plate.position.set(OX + Lx + 0.1, OY + W / 2, 0);
+      handle.position.set(OX + Lx + 0.45, OY + W / 2, 0);
+      const heat = (T - 100) / 500;
+      flame.scale.set(0.5 + heat, 0.4 + heat * 1.4, 0.5 + heat);
+      flame.position.y = 0.3 + flame.scale.y * 0.5;
+      flame.material.color.setHSL(0.6 - 0.55 * heat, 1, 0.55);
+    });
+  </script>
+</body>
+</html>

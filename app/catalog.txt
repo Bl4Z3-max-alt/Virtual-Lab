@@ -1,0 +1,11 @@
+9|Physics|Simple pendulum|pendulum
+9|Chemistry|Flame tests|flame
+9|Chemistry|Gas particles: temperature and pressure|gas
+9|Biology|Onion peel mount|onion
+10|Physics|Ohm's law, series and parallel|ohms
+10|Physics|Glass slab and prism|refraction
+11|Chemistry|Acid-base titration|titration
+12|Biology|DNA isolation|dna
+12|Physics|Metre bridge|metrebridge
+12|Physics|p-n junction diode|diode
+12|Physics|Convex lens: u-v method|lens

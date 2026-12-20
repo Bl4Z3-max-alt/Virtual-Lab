@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glass slab and prism</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Glass slab and prism</h1>
+  <p>This is a top view of the bench. Drag the red laser sideways (or use the slider) to change the angle of incidence i. The white line is the normal. Record readings.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <label>Glass <select id="mode"><option value="slab">Glass slab</option><option value="prism">Prism (A = 60&deg;)</option></select></label>
+    <label>Angle i <input type="range" id="ang" min="5" max="80" step="1" value="40" style="width:260px"></label>
+  </p>
+  <p><button id="rec">Record</button> <button id="clear">Clear</button></p>
+  <table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table>
+  <p id="gres" role="status"></p>
+  <canvas id="graph" width="600" height="360"></canvas>
+  <h2>Viva questions</h2>
+  <details><summary>What is lateral displacement in a glass slab?</summary>
+    It is the sideways shift between the incident ray's line and the emergent ray. It grows as the angle of incidence grows.</details>
+  <details><summary>What is the angle of minimum deviation?</summary>
+    It is the smallest deviation. It happens when the ray passes through the prism symmetrically, so i = e. Then &mu; = sin((A + &delta;m)/2) / sin(A/2).</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0, 12, 3.5], target: [0, 0, 0.3] });
+    const { part, box, glass } = b;
+
+    const MU = 1.5, D = Math.PI / 180;
+    const POLY = {
+      slab: [[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5]],               // [x, z] corners
+      prism: [[0, 2], [1.732, -1], [-1.732, -1]]
+    };
+    const BD = { slab: -90, prism: -30 };                                  // direction of the inward normal
+    const ENTRY = { slab: [0, 1.5], prism: [-0.866, 0.5] };
+    const NORM = { slab: [0, 1], prism: [-0.866, 0.5] };                   // outward normal at the entry point
+    let mode = "slab", ang = 40, data = [];
+
+    part(box(16, 0.3, 12), 0xeceff1, 0, -0.15, 0);
+    const slab = glass(part(box(6, 0.5, 3), 0x4fc3f7, 0, 0.25, 0));
+    const prism = glass(part(new THREE.CylinderGeometry(2, 2, 0.5, 3), 0x4fc3f7, 0, 0.25, 0));
+    const laser = part(box(0.9, 0.3, 0.3), 0xe53935);
+    const normal = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x546e7a }));
+    b.scene.add(normal);
+    const rayG = new THREE.Group();
+    b.scene.add(rayG);
+    const rayMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+
+    function trace(m, i) {
+      const poly = POLY[m], M = ENTRY[m];
+      const cx = poly.reduce((a, p) => a + p[0], 0) / poly.length;
+      const cz = poly.reduce((a, p) => a + p[1], 0) / poly.length;
+      const a0 = (BD[m] + i) * D, d0 = [Math.cos(a0), Math.sin(a0)];
+      let p = [M[0] - 6 * d0[0], M[1] - 6 * d0[1]], d = d0;
+      const pts = [p], ev = [];
+      for (let k = 0; k < 5; k++) {
+        let best = null;
+        poly.forEach((v, j) => {
+          const w = poly[(j + 1) % poly.length], e = [w[0] - v[0], w[1] - v[1]];
+          const den = d[0] * e[1] - d[1] * e[0];
+          if (Math.abs(den) < 1e-9) return;
+          const qx = v[0] - p[0], qz = v[1] - p[1];
+          const t = (qx * e[1] - qz * e[0]) / den, s = (qx * d[1] - qz * d[0]) / den;
+          if (t > 1e-6 && s >= 0 && s <= 1 && (!best || t < best.t)) best = { t, v, w, e };
+        });
+        if (!best) break;
+        const hit = [p[0] + best.t * d[0], p[1] + best.t * d[1]];
+        let n = [best.e[1], -best.e[0]];
+        const len = Math.hypot(n[0], n[1]);
+        n = [n[0] / len, n[1] / len];
+        const mid = [(best.v[0] + best.w[0]) / 2 - cx, (best.v[1] + best.w[1]) / 2 - cz];
+        if (n[0] * mid[0] + n[1] * mid[1] < 0) n = [-n[0], -n[1]];           // outward normal
+        const enter = d[0] * n[0] + d[1] * n[1] < 0;
+        if (!enter) n = [-n[0], -n[1]];                                       // now opposes the ray
+        const cosi = -(d[0] * n[0] + d[1] * n[1]);
+        const eta = enter ? 1 / MU : MU;
+        const kk = 1 - eta * eta * (1 - cosi * cosi);
+        if (kk < 0) {
+          d = [d[0] + 2 * cosi * n[0], d[1] + 2 * cosi * n[1]];
+          ev.push({ tir: true });
+        } else {
+          const c2 = Math.sqrt(kk);
+          d = [eta * d[0] + (eta * cosi - c2) * n[0], eta * d[1] + (eta * cosi - c2) * n[1]];
+          ev.push({ i: Math.acos(cosi), r: Math.acos(c2) });
+        }
+        p = hit;
+        pts.push(hit);
+        if (!enter && kk >= 0) break;                                         // the ray has come out
+      }
+      pts.push([p[0] + 6 * d[0], p[1] + 6 * d[1]]);
+      return { pts, ev, d0, d };
+    }
+
+    function read(r) {
+      if (r.ev.length !== 2 || r.ev[0].tir || r.ev[1].tir) return null;
+      const M = ENTRY[mode], ex = r.pts[2];
+      return {
+        i: ang, r: r.ev[0].r / D, e: r.ev[1].r / D,
+        shift: Math.abs(r.d0[0] * (ex[1] - M[1]) - r.d0[1] * (ex[0] - M[0])),
+        dev: Math.acos(Math.max(-1, Math.min(1, r.d0[0] * r.d[0] + r.d0[1] * r.d[1]))) / D
+      };
+    }
+
+    function update() {
+      const r = trace(mode, ang), s = read(r);
+      rayG.children.forEach(m => m.geometry.dispose());
+      rayG.clear();
+      for (let k = 1; k < r.pts.length; k++) {
+        const A = new THREE.Vector3(r.pts[k - 1][0], 0.55, r.pts[k - 1][1]);
+        const B = new THREE.Vector3(r.pts[k][0], 0.55, r.pts[k][1]);
+        rayG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(A, B), 1, 0.04, 6), rayMat));
+      }
+      laser.position.set(r.pts[0][0], 0.55, r.pts[0][1]);
+      laser.rotation.y = -(BD[mode] + ang) * D;
+      const M = ENTRY[mode], n = NORM[mode];
+      normal.geometry.setFromPoints([
+        new THREE.Vector3(M[0] + 1.8 * n[0], 0.56, M[1] + 1.8 * n[1]),
+        new THREE.Vector3(M[0] - 1.8 * n[0], 0.56, M[1] - 1.8 * n[1])]);
+      $("ang").value = ang;
+      $("calc").textContent = !s ? "Total internal reflection inside the prism, so there is no emergent ray. Increase i."
+        : mode === "slab" ? `i = ${ang}\u00B0, r = ${s.r.toFixed(1)}\u00B0, e = ${s.e.toFixed(1)}\u00B0, lateral shift = ${s.shift.toFixed(2)} cm`
+        : `i = ${ang}\u00B0, e = ${s.e.toFixed(1)}\u00B0, deviation = ${s.dev.toFixed(1)}\u00B0`;
+    }
+
+    function plot(pts, [x0, x1, y0, y1], [xl, yl]) {
+      const c = $("graph").getContext("2d");
+      const X = x => 50 + (x - x0) / (x1 - x0) * 520, Y = y => 320 - (y - y0) / (y1 - y0) * 290;
+      c.clearRect(0, 0, 600, 360);
+      c.font = "14px sans-serif";
+      c.fillStyle = c.strokeStyle = "#000";
+      c.beginPath(); c.moveTo(50, 20); c.lineTo(50, 320); c.lineTo(580, 320); c.stroke();
+      c.fillText(yl, 8, 15);
+      c.fillText(xl, 480, 355);
+      for (let k = 0; k <= 4; k++) {
+        const tx = x0 + (x1 - x0) * k / 4, ty = y0 + (y1 - y0) * k / 4;
+        c.fillText(tx.toFixed(1), X(tx) - 12, 338);
+        c.fillText(ty.toFixed(1), 8, Y(ty) + 5);
+      }
+      const sorted = [...pts].sort((a, z) => a[0] - z[0]);
+      c.strokeStyle = c.fillStyle = "#c62828";
+      c.beginPath();
+      sorted.forEach((p, k) => k ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])));
+      c.stroke();
+      sorted.forEach(p => { c.beginPath(); c.arc(X(p[0]), Y(p[1]), 4, 0, 7); c.fill(); });
+    }
+
+    function table() {
+      const slabMode = mode === "slab";
+      $("head").innerHTML = (slabMode ? ["i (\u00B0)", "r (\u00B0)", "sin i / sin r", "shift (cm)"] : ["i (\u00B0)", "e (\u00B0)", "deviation (\u00B0)"])
+        .map(h => `<th>${h}</th>`).join("");
+      $("rows").innerHTML = data.map(d => "<tr>" + (slabMode
+        ? [d.i, d.r.toFixed(1), (Math.sin(d.i * D) / Math.sin(d.r * D)).toFixed(3), d.shift.toFixed(2)]
+        : [d.i, d.e.toFixed(1), d.dev.toFixed(1)]).map(v => `<td>${v}</td>`).join("") + "</tr>").join("");
+      if (slabMode) {
+        plot(data.map(d => [Math.sin(d.r * D), Math.sin(d.i * D)]), [0, 1, 0, 1], ["sin r", "sin i"]);
+        const mus = data.map(d => Math.sin(d.i * D) / Math.sin(d.r * D));
+        $("gres").textContent = mus.length ? `Mean sin i / sin r = ${(mus.reduce((a, z) => a + z, 0) / mus.length).toFixed(3)}` : "";
+      } else {
+        plot(data.map(d => [d.i, d.dev]), [20, 90, 30, 70], ["i (\u00B0)", "deviation (\u00B0)"]);
+        const dm = Math.min(...data.map(d => d.dev));
+        $("gres").textContent = data.length >= 3
+          ? `Smallest deviation = ${dm.toFixed(1)}\u00B0, so \u03BC = sin((60 + ${dm.toFixed(1)}) / 2) / sin 30\u00B0 = ${(Math.sin((60 + dm) / 2 * D) / Math.sin(30 * D)).toFixed(3)}`
+          : "Record at least 3 readings around the lowest point of the curve.";
+      }
+    }
+
+    function setMode(m) {
+      mode = m;
+      slab.visible = m === "slab";
+      prism.visible = m === "prism";
+      Object.assign($("ang"), m === "slab" ? { min: 5 } : { min: 30 });
+      ang = m === "slab" ? 40 : 50;
+      data = [];
+      table();
+      update();
+    }
+
+    const setAng = x => { ang = Math.min(80, Math.max(Number($("ang").min), Math.round(x))); update(); };
+    b.grab([laser], () => ang, (o, dx, dy, start) => setAng(start + dx / 5));
+    $("ang").oninput = () => setAng(Number($("ang").value));
+    $("mode").onchange = () => setMode($("mode").value);
+    $("rec").onclick = () => {
+      const s = read(trace(mode, ang));
+      if (!s) { $("gres").textContent = "No emergent ray at this angle. Change i and try again."; return; }
+      data = data.filter(d => d.i !== ang).concat(s);
+      table();
+    };
+    $("clear").onclick = () => { data = []; table(); };
+
+    b.loop(() => {});
+    setMode("slab");
+  </script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Convex lens: u-v method</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>Convex lens: u-v method</h1>
+  <p>The lens has a hidden focal length. Set the object distance u, move the screen until the image is sharp, and record. Then find f from 1/f = 1/u + 1/v. You can drag the object and the screen, or use the sliders.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <label>Object u (cm) <input type="range" id="us" min="12" max="70" step="0.5" value="40" style="width:240px"></label>
+    <label>Screen (cm) <input type="range" id="ss" min="10" max="100" step="0.5" value="40" style="width:240px"></label>
+  </p>
+  <p><button id="rec">Record</button> <button id="reveal">Reveal f</button> <button id="again">New lens</button></p>
+  <table><thead><tr><th>u (cm)</th><th>v (cm)</th><th>1/u</th><th>1/v</th><th>f (cm)</th></tr></thead><tbody id="rows"></tbody></table>
+  <p id="gres" role="status"></p>
+  <canvas id="graph" width="600" height="360"></canvas>
+  <p><i>Graph of 1/v against 1/u. Where the line meets each axis, you get 1/f.</i></p>
+  <h2>Viva questions</h2>
+  <details><summary>Why is no real image formed when u is less than f?</summary>
+    The rays leaving the lens still spread out, so they only appear to come from a virtual image on the object's side.</details>
+  <details><summary>What do you notice when u = 2f?</summary>
+    The image is real, inverted, the same size as the object, and also at 2f.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [1.2, 4.5, 12], target: [1.2, 1.2, 0] });
+    const { part, box, glass, screen } = b;
+
+    const S = 0.08, AX = 1.6;                       // S: 3D units per cm
+    const pickF = () => [10, 15, 20][Math.floor(Math.random() * 3)];
+    const q = x => Math.round(x * 2) / 2;
+    let f = pickF(), u = 40, s = 40, data = [];
+
+    part(box(18, 0.3, 3), 0x8a5a36, 1.2, -0.15, 0);
+    part(box(16, 0.15, 0.3), 0x90a4ae, 1.2, 0.2, 0);
+    const lens = part(new THREE.SphereGeometry(1, 32, 16), 0x9ecbd8, 0, AX, 0);
+    lens.scale.set(0.1, 0.9, 0.9);
+    glass(lens);
+    part(box(0.3, 0.425, 0.3), 0x546e7a, 0, 0.4875, 0);
+
+    const og = new THREE.Group(), sg = new THREE.Group();
+    b.scene.add(og, sg);
+    const cone = part(new THREE.ConeGeometry(0.14, 0.9, 16), 0xffb300, 0, AX + 0.45, 0, og);
+    const ostand = part(box(0.3, AX - 0.275, 0.3), 0x546e7a, 0, (AX + 0.275) / 2, 0, og);
+    const board = part(box(0.1, 1.6, 2.3), 0xeceff1, 0, 1.21, 0, sg);
+    const sstand = part(box(0.4, 0.14, 0.5), 0x546e7a, 0, 0.345, 0, sg);
+    cone.userData.act = ostand.userData.act = "u";
+    board.userData.act = sstand.userData.act = "s";
+    const sc = screen(2, 1.25, 0, 1.21, 0);
+    sc.mesh.rotation.y = -Math.PI / 2;
+
+    const rays = [0xff8a65, 0x4fc3f7].map(color => {
+      const l = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color }));
+      b.scene.add(l);
+      return l;
+    });
+
+    function update() {
+      const v = u > f ? u * f / (u - f) : null;     // true image distance
+      og.position.x = -u * S;
+      sg.position.x = s * S;
+      sc.mesh.position.set(s * S - 0.07, 1.21, 0);
+
+      const show = v !== null && v < 100;
+      rays.forEach(r => r.visible = show);
+      if (show) {
+        const T = new THREE.Vector3(-u * S, AX + 0.9, 0);
+        const I = new THREE.Vector3(v * S, AX - 0.9 * v / u, 0);
+        rays[0].geometry.setFromPoints([T, new THREE.Vector3(0, AX + 0.9, 0), I]);
+        rays[1].geometry.setFromPoints([T, new THREE.Vector3(0, AX, 0), I]);
+      }
+
+      sc(c => {
+        c.fillStyle = "#f5f1e6";
+        c.fillRect(0, 0, 256, 160);
+        c.strokeStyle = "#aaa";
+        c.beginPath(); c.moveTo(0, 30); c.lineTo(256, 30); c.stroke();
+        if (v !== null) {
+          const blur = Math.min(14, Math.abs(s - v) * 0.6), m = v / u;
+          const h = Math.min(120, 115 * m), w = Math.min(60, 18 * m);
+          c.filter = `blur(${blur}px)`;
+          c.globalAlpha = 1 / (1 + blur / 5);
+          c.fillStyle = "#e65100";
+          c.beginPath(); c.moveTo(128 - w, 30); c.lineTo(128 + w, 30); c.lineTo(128, 30 + h); c.fill();
+          c.filter = "none";
+          c.globalAlpha = 1;
+        }
+      });
+
+      $("us").value = u;
+      $("ss").value = s;
+      const sharp = v !== null && Math.abs(s - v) <= 1;
+      $("calc").textContent = `u = ${u.toFixed(1)} cm, screen at ${s.toFixed(1)} cm`
+        + (v === null ? " | The object is inside the focal length: no real image on the screen"
+          : sharp ? " | Sharp image on the screen" : "");
+    }
+
+    const setU = x => { u = Math.min(70, Math.max(12, q(x))); update(); };
+    const setS = x => { s = Math.min(100, Math.max(10, q(x))); update(); };
+
+    function table() {
+      $("rows").innerHTML = data.map(d =>
+        `<tr><td>${d.u}</td><td>${d.v}</td><td>${(1 / d.u).toFixed(4)}</td><td>${(1 / d.v).toFixed(4)}</td><td>${(d.u * d.v / (d.u + d.v)).toFixed(2)}</td></tr>`).join("");
+      const c = $("graph").getContext("2d");
+      const X = x => 50 + x / 0.1 * 520, Y = y => 320 - y / 0.1 * 290;
+      c.clearRect(0, 0, 600, 360);
+      c.font = "14px sans-serif";
+      c.fillStyle = c.strokeStyle = "#000";
+      c.beginPath(); c.moveTo(50, 20); c.lineTo(50, 320); c.lineTo(580, 320); c.stroke();
+      c.fillText("1/v (per cm)", 8, 15);
+      c.fillText("1/u (per cm)", 480, 355);
+      for (let k = 0; k <= 4; k++) {
+        const t = k * 0.025;
+        c.fillText(t.toFixed(3), X(t) - 14, 338);
+        c.fillText(t.toFixed(3), 6, Y(t) + 5);
+      }
+      const pts = [...data].sort((a, z) => a.u - z.u);
+      c.strokeStyle = c.fillStyle = "#c62828";
+      c.beginPath();
+      pts.forEach((d, k) => k ? c.lineTo(X(1 / d.u), Y(1 / d.v)) : c.moveTo(X(1 / d.u), Y(1 / d.v)));
+      c.stroke();
+      pts.forEach(d => { c.beginPath(); c.arc(X(1 / d.u), Y(1 / d.v), 4, 0, 7); c.fill(); });
+    }
+
+    b.grab([cone, ostand, board, sstand],
+      o => o.userData.act === "u" ? u : s,
+      (o, dx, dy, start) => o.userData.act === "u" ? setU(start - dx / 5) : setS(start + dx / 5));
+    $("us").oninput = () => setU(Number($("us").value));
+    $("ss").oninput = () => setS(Number($("ss").value));
+    $("rec").onclick = () => {
+      const v = u > f ? u * f / (u - f) : null;
+      if (v === null || Math.abs(s - v) > 1) { $("gres").textContent = "Adjust the screen until the image is sharp, then record."; return; }
+      data = data.filter(d => d.u !== u).concat({ u, v: s });
+      $("gres").textContent = "";
+      table();
+    };
+    $("reveal").onclick = () => {
+      const fs = data.map(d => d.u * d.v / (d.u + d.v));
+      $("gres").textContent = `Actual f = ${f} cm.` + (fs.length ? ` Your mean f = ${(fs.reduce((a, z) => a + z, 0) / fs.length).toFixed(1)} cm.` : "");
+    };
+    $("again").onclick = () => { f = pickF(); data = []; $("gres").textContent = ""; table(); update(); };
+
+    b.loop(() => {});
+    table();
+    update();
+  </script>
+</body>
+</html>

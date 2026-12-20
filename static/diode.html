@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>p-n junction diode</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <a href="/">All experiments</a>
+  <h1>p-n junction diode: I-V characteristic</h1>
+  <p>Drag the red knob (or use the slider) to change the voltage. The silver band marks the cathode. Flip the diode to switch between forward and reverse bias, and record readings. The mA meter is used for forward bias and the &micro;A meter for reverse bias.</p>
+  <div id="bench"></div>
+  <p id="calc" role="status"></p>
+  <p>
+    <button id="flip">Flip to reverse bias</button>
+    <label>Voltage <input type="range" id="vv" min="0" max="0.8" step="0.05" value="0" style="width:260px"></label>
+  </p>
+  <p><button id="rec">Record</button> <button id="clear">Clear</button></p>
+  <table><thead><tr><th>Bias</th><th>V (volt)</th><th>I</th></tr></thead><tbody id="rows"></tbody></table>
+  <canvas id="graph" width="640" height="300"></canvas>
+  <p><i>This uses a simplified diode model: the real values depend on the diode.</i></p>
+  <h2>Viva questions</h2>
+  <details><summary>Why does a silicon diode start conducting only near 0.7 V?</summary>
+    The junction has a potential barrier. The forward voltage must overcome it before the current rises sharply. This is the knee voltage.</details>
+  <details><summary>Why is the reverse current so small?</summary>
+    Only minority charge carriers cross the junction in reverse bias, so the current is tiny and almost constant.</details>
+
+  <script type="module">
+    import { bench, THREE } from "/static/lab.js";
+    const $ = id => document.getElementById(id);
+    const b = bench($("bench"), { camera: [0, 9.5, 11.5], target: [0, 0.3, 0.2], bloom: true });
+    const { part, box, rbox, cyl, screen, label, tag, instrument, cable, flow, grab, loop } = b;
+
+    const NVT = 0.0465, IS = 1e-9;
+    let fwd = true, v = 0, data = [];
+    const current = () => fwd ? 1e3 * IS * (Math.exp(v / NVT) - 1) : 0.2 + 0.03 * v;   // mA forward, uA reverse
+
+    part(box(15, 0.3, 10), 0x8a5a36, 0, -0.15, 0);
+    const post = (x, z) => { part(cyl(0.12, 0.22), 0xc9a227, x, 0.3, z).rotation.z = Math.PI / 2; };
+    const at = pts => pts.map(([x, z]) => [x, 0.3, z]);
+
+    // supply
+    part(rbox(2.2, 1.2, 1.8), 0x37474f, -4.5, 0.6, 0);
+    const supply = screen(1.3, 0.8, -4.5, 0.62, 0.91);
+    const knob = part(cyl(0.45, 0.4), 0xe53935, -4.5, 1.4, 0);
+    part(box(0.1, 0.05, 0.45), 0xffffff, 0, 0.23, -0.22, knob);
+    knob.userData.act = "volts";
+    part(cyl(0.12, 0.3), 0xd32f2f, -3.3, 0.3, -0.5).rotation.z = Math.PI / 2;
+    part(cyl(0.12, 0.3), 0x212121, -3.3, 0.3, 0.5).rotation.z = Math.PI / 2;
+
+    // meters
+    const ma = instrument("mA METER", "mA", -1.8, -3);
+    const ua = instrument("\u00B5A METER", "\u00B5A", 1.2, -3);
+    const vm = instrument("VOLTMETER", "V", 0.5, 3.4);
+
+    // diode on a small board
+    part(rbox(3.6, 0.2, 1.4, 0.06), 0x1b5e20, 0.5, 0.1, 1.2);
+    post(-1, 1.2); post(2, 1.2);
+    const diode = new THREE.Group();
+    diode.position.set(0.5, 0.55, 1.2);
+    b.scene.add(diode);
+    const body = part(cyl(0.26, 1.1), 0x263238, 0, 0, 0, diode);
+    body.rotation.z = Math.PI / 2;
+    body.material.emissive.setRGB(1, 0.4, 0.1);
+    part(cyl(0.27, 0.14), 0xcfd8dc, -0.45, 0, 0, diode).rotation.z = Math.PI / 2;
+    for (const s of [-1, 1]) part(cyl(0.03, 0.95), 0xb0bec5, s * 1.025, 0, 0, diode).rotation.z = Math.PI / 2;
+
+    const path = cable(at([[-3.3, -0.5], [-3, -0.5], [-3, -3], [-2.82, -3], [-0.78, -3], [0.18, -3], [2.22, -3],
+      [4.2, -3], [4.2, 1.2], [2, 1.2], [-1, 1.2], [-3, 1.2], [-3, 0.5], [-3.3, 0.5]]), 0xd84315);
+    cable(at([[-1, 1.2], [-1.6, 1.2], [-1.6, 3.4], [-0.52, 3.4]]), 0x1e88e5);
+    cable(at([[2, 1.2], [2.7, 1.2], [2.7, 3.4], [1.52, 3.4]]), 0x1e88e5);
+    const electrons = flow(path, 36);
+
+    tag("Power supply", -4.5, 2.5, 0);
+    tag("mA meter (forward)", -1.8, 2.4, -3);
+    tag("\u00B5A meter (reverse)", 1.2, 2.4, -3);
+    tag("Diode (silver band = cathode)", 0.5, 1.6, 1.2);
+    tag("Voltmeter (in parallel)", 0.5, 2.4, 3.4);
+
+    function update() {
+      const i = current(), unit = fwd ? "mA" : "\u00B5A";
+      diode.rotation.y = fwd ? 0 : Math.PI;
+      knob.rotation.y = -(v / (fwd ? 0.8 : 10) - 0.5) * 4;
+      body.material.emissiveIntensity = fwd ? Math.min(1, Math.sqrt(i / 30)) * 3 : 0;
+      supply(c => label(c, (fwd ? "" : "-") + v.toFixed(2) + " V", 44));
+      vm(v, fwd ? 1 : 10);
+      ma(fwd ? i : 0, 30);
+      ua(fwd ? 0 : i, 1);
+      $("flip").textContent = fwd ? "Flip to reverse bias" : "Flip to forward bias";
+      Object.assign($("vv"), { max: fwd ? 0.8 : 10, step: fwd ? 0.05 : 0.5, value: v });
+      $("calc").textContent = `${fwd ? "Forward" : "Reverse"} bias: V = ${v.toFixed(2)} V, I = ${i.toFixed(3)} ${unit}`;
+    }
+
+    function setV(x) {
+      const max = fwd ? 0.8 : 10, step = fwd ? 0.05 : 0.5;
+      v = Number(Math.min(max, Math.max(0, Math.round(x / step) * step)).toFixed(2));
+      update();
+    }
+
+    function plot(c, ox, title, xmax, ymax, unit, pts) {
+      const X = x => ox + 40 + x / xmax * 240, Y = y => 250 - y / ymax * 220;
+      c.strokeStyle = c.fillStyle = "#000";
+      c.font = "13px sans-serif";
+      c.beginPath(); c.moveTo(ox + 40, 20); c.lineTo(ox + 40, 250); c.lineTo(ox + 290, 250); c.stroke();
+      c.fillText(title, ox + 100, 14);
+      c.fillText(`${ymax} ${unit}`, ox + 2, 28);
+      c.fillText(`${xmax} V`, ox + 262, 268);
+      c.fillText("V (volt)", ox + 130, 288);
+      c.strokeStyle = c.fillStyle = "#c62828";
+      c.beginPath();
+      pts.forEach((p, k) => k ? c.lineTo(X(p.v), Y(p.i)) : c.moveTo(X(p.v), Y(p.i)));
+      c.stroke();
+      pts.forEach(p => { c.beginPath(); c.arc(X(p.v), Y(p.i), 4, 0, 7); c.fill(); });
+    }
+
+    function draw() {
+      $("rows").innerHTML = data.map(d =>
+        `<tr><td>${d.fwd ? "Forward" : "Reverse"}</td><td>${d.v}</td><td>${d.i.toFixed(3)} ${d.fwd ? "mA" : "\u00B5A"}</td></tr>`).join("");
+      const c = $("graph").getContext("2d");
+      c.clearRect(0, 0, 640, 300);
+      const sorted = f => data.filter(d => d.fwd === f).sort((a, z) => a.v - z.v);
+      plot(c, 0, "Reverse bias", 10, 0.6, "\u00B5A", sorted(false));
+      plot(c, 320, "Forward bias", 0.8, 30, "mA", sorted(true));
+    }
+
+    grab([knob], () => v, (o, dx, dy, start) => setV(start + dx / 200 * (fwd ? 0.8 : 10)));
+    $("vv").oninput = () => setV(Number($("vv").value));
+    $("flip").onclick = () => { fwd = !fwd; v = 0; update(); };
+    $("rec").onclick = () => {
+      data = data.filter(d => !(d.fwd === fwd && d.v === v)).concat({ fwd, v, i: current() });
+      draw();
+    };
+    $("clear").onclick = () => { data = []; draw(); };
+
+    update();
+    draw();
+    loop(dt => {
+      const i = current();
+      electrons(dt, 0.03 + 0.2 * Math.sqrt(i / 30), fwd && i > 0.05);
+    });
+  </script>
+</body>
+</html>

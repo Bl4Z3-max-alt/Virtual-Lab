@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtual Science Lab</title>
+  <link rel="stylesheet" href="/static/lab.css">
+  <style>
+    header { padding: 30px 0 6px; }
+    header h1 { font-size: 2.5rem; margin: 0; }
+    header p { margin: 6px 0 0; color: var(--muted); font-size: 1.1rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    button.chip { padding: 6px 16px; border-radius: 99px; }
+    button.chip.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+    #list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin-top: 16px; }
+    .card { display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--c); border-radius: 14px; padding: 16px; }
+    .card h3 { margin: 0; font-size: 1.05rem; }
+    .meta { color: var(--muted); font-size: 0.85rem; }
+    .card.soon { opacity: 0.6; }
+    a.open { margin-top: auto; padding: 8px 14px; border-radius: 10px; text-align: center; background: var(--accent); color: var(--accent-ink); }
+    a.open:hover { text-decoration: none; filter: brightness(1.1); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Virtual Science Lab</h1>
+    <p>ICSE and ISC practicals, Class 9 to 12, hands-on in 3D.</p>
+  </header>
+  <div class="chips" id="levels"></div>
+  <div class="chips" id="subjects"></div>
+  <p class="meta" id="count"></p>
+  <div id="list"></div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const COLOURS = { Physics: "#3b82f6", Chemistry: "#f59e0b", Biology: "#22c55e" };
+    const state = { level: "", subject: "" };
+
+    function chips(el, key, values) {
+      el.replaceChildren(...["", ...values].map(v => {
+        const btn = document.createElement("button");
+        btn.className = "chip" + (state[key] === v ? " on" : "");
+        btn.textContent = v === "" ? (key === "level" ? "All classes" : "All subjects") : key === "level" ? "Class " + v : v;
+        btn.onclick = () => { state[key] = v; draw(); };
+        return btn;
+      }));
+    }
+
+    function card(e) {
+      const d = document.createElement("div");
+      d.className = "card" + (e.lab ? "" : " soon");
+      d.style.setProperty("--c", COLOURS[e.subject]);
+      const h = document.createElement("h3");
+      h.textContent = e.title;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = `Class ${e.level} \u00B7 ${e.subject}`;
+      d.append(h, meta);
+      if (e.lab) {
+        const a = document.createElement("a");
+        a.className = "open";
+        a.href = "/lab/" + e.lab;
+        a.textContent = "Open lab \u2192";
+        d.append(a);
+      } else {
+        const s = document.createElement("div");
+        s.className = "meta";
+        s.textContent = "Coming soon";
+        d.append(s);
+      }
+      return d;
+    }
+
+    async function draw() {
+      chips($("levels"), "level", [9, 10, 11, 12]);
+      chips($("subjects"), "subject", ["Physics", "Chemistry", "Biology"]);
+      const q = new URLSearchParams(Object.entries(state).filter(([, v]) => v !== ""));
+      const data = await (await fetch("/api/experiments?" + q)).json();
+      $("count").textContent = `${data.filter(e => e.lab).length} of ${data.length} labs ready`;
+      $("list").replaceChildren(...data.map(card));
+    }
+    draw();
+  </script>
+</body>
+</html>
