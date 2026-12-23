@@ -15,9 +15,10 @@
 <body>
   <a href="/">All experiments</a>
   <h1>Convex lens: u-v method</h1>
-  <p>The lens has a hidden focal length. Set the object distance u, move the screen until the image is sharp, and record. Then find f from 1/f = 1/u + 1/v. You can drag the object and the screen, or use the sliders.</p>
+  <p>The lens has a hidden focal length. Set the object distance u, move the screen until the image is sharp, and record. Then find f from 1/f = 1/u + 1/v. Drag the glowing object and the screen, or use the sliders.</p>
   <div id="bench"></div>
   <p id="calc" role="status"></p>
+  <p><b>Screen view:</b> <canvas id="img" width="256" height="160" style="width:256px;border:1px solid #888;border-radius:8px"></canvas></p>
   <p>
     <label>Object u (cm) <input type="range" id="us" min="12" max="70" step="0.5" value="40" style="width:240px"></label>
     <label>Screen (cm) <input type="range" id="ss" min="10" max="100" step="0.5" value="40" style="width:240px"></label>
@@ -36,70 +37,106 @@
   <script type="module">
     import { bench, THREE } from "/static/lab.js";
     const $ = id => document.getElementById(id);
-    const b = bench($("bench"), { camera: [1.2, 4.5, 12], target: [1.2, 1.2, 0] });
-    const { part, box, glass, screen } = b;
+    const b = bench($("bench"), { camera: [-6.5, 5, 11], target: [1.8, 1.2, 0], bloom: true });
+    const { part, box, rbox, cyl, glass, screen, tag, grab, loop } = b;
 
-    const S = 0.08, AX = 1.6;                       // S: 3D units per cm
+    const S = 0.08, AX = 1.6;                       // S: 3D units per cm, AX: height of the optical axis
     const pickF = () => [10, 15, 20][Math.floor(Math.random() * 3)];
     const q = x => Math.round(x * 2) / 2;
     let f = pickF(), u = 40, s = 40, data = [];
 
-    part(box(18, 0.3, 3), 0x8a5a36, 1.2, -0.15, 0);
-    part(box(16, 0.15, 0.3), 0x90a4ae, 1.2, 0.2, 0);
-    const lens = part(new THREE.SphereGeometry(1, 32, 16), 0x9ecbd8, 0, AX, 0);
-    lens.scale.set(0.1, 0.9, 0.9);
-    glass(lens);
-    part(box(0.3, 0.425, 0.3), 0x546e7a, 0, 0.4875, 0);
+    // table, rail and its printed scale (cm from the lens)
+    part(box(20, 0.3, 6), 0x8a5a36, 1, -0.15, 0);
+    part(rbox(15.4, 0.22, 0.7, 0.05), 0x90a4ae, 1.2, 0.19, 0);
+    const rc = document.createElement("canvas");
+    rc.width = 1700;
+    rc.height = 48;
+    const rg = rc.getContext("2d");
+    rg.fillStyle = "#f2e6b8";
+    rg.fillRect(0, 0, 1700, 48);
+    rg.fillStyle = rg.strokeStyle = "#222";
+    rg.font = "bold 18px sans-serif";
+    for (let cm = -70; cm <= 100; cm += 5) {
+      const x = (cm + 70) * 10;
+      rg.beginPath(); rg.moveTo(x, 0); rg.lineTo(x, cm % 10 ? 12 : 22); rg.stroke();
+      if (cm % 10 === 0) rg.fillText(String(Math.abs(cm)), x - 8, 42);
+    }
+    const rt = new THREE.CanvasTexture(rc);
+    rt.colorSpace = THREE.SRGBColorSpace;
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(13.6, 0.38), new THREE.MeshBasicMaterial({ map: rt }));
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.set(1.2, 0.31, 0.2);
+    b.scene.add(strip);
 
+    // lens in its holder
+    const lens = glass(part(new THREE.SphereGeometry(1, 40, 20), 0x9ecbd8, 0, AX, 0));
+    lens.scale.set(0.12, 0.9, 0.9);
+    part(new THREE.TorusGeometry(0.95, 0.05, 12, 48), 0x546e7a, 0, AX, 0).rotation.y = Math.PI / 2;
+    part(cyl(0.07, 0.4), 0x546e7a, 0, 0.5, 0);
+    part(rbox(0.7, 0.14, 0.7, 0.05), 0x546e7a, 0, 0.37, 0);
+
+    // glowing object and the screen, each on a movable carrier
     const og = new THREE.Group(), sg = new THREE.Group();
     b.scene.add(og, sg);
-    const cone = part(new THREE.ConeGeometry(0.14, 0.9, 16), 0xffb300, 0, AX + 0.45, 0, og);
-    const ostand = part(box(0.3, AX - 0.275, 0.3), 0x546e7a, 0, (AX + 0.275) / 2, 0, og);
-    const board = part(box(0.1, 1.6, 2.3), 0xeceff1, 0, 1.21, 0, sg);
-    const sstand = part(box(0.4, 0.14, 0.5), 0x546e7a, 0, 0.345, 0, sg);
-    cone.userData.act = ostand.userData.act = "u";
-    board.userData.act = sstand.userData.act = "s";
-    const sc = screen(2, 1.25, 0, 1.21, 0);
-    sc.mesh.rotation.y = -Math.PI / 2;
+    const oBase = part(rbox(0.8, 0.14, 0.7, 0.05), 0x37474f, 0, 0.37, 0, og);
+    const oPost = part(cyl(0.05, 1.3), 0x90a4ae, 0, 0.95, 0, og);
+    const shaft = part(cyl(0.07, 0.62), 0xff9800, 0, AX + 0.31, 0, og);
+    const head = part(new THREE.ConeGeometry(0.17, 0.3, 16), 0xff9800, 0, AX + 0.75, 0, og);
+    for (const m of [shaft, head]) { m.material.emissive.set(0xff6d00); m.material.emissiveIntensity = 2.2; }
+    const sBase = part(rbox(0.8, 0.14, 0.9, 0.05), 0x37474f, 0, 0.37, 0, sg);
+    const sPost = part(cyl(0.05, 0.6), 0x90a4ae, 0, 0.75, 0, sg);
+    const board = part(rbox(0.1, 1.7, 1.9, 0.04), 0xf2f2ee, 0, 1.55, 0, sg);
+    const face = screen(1.7, 1.06, 0, 1.55, 0);
+    face.mesh.rotation.y = -Math.PI / 2;                 // the image side faces the lens
+    [oBase, oPost, shaft, head].forEach(m => { m.userData.act = "u"; });
+    [sBase, sPost, board].forEach(m => { m.userData.act = "s"; });
 
-    const rays = [0xff8a65, 0x4fc3f7].map(color => {
-      const l = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color }));
-      b.scene.add(l);
-      return l;
-    });
+    const label = (text, parent, y) => { const t = tag(text, 0, y, 0); parent.add(t); };
+    label("Illuminated object", og, 3.3);
+    label("Screen", sg, 3);
+    tag("Convex lens", 0, 3, 0);
+
+    const rayG = new THREE.Group();
+    b.scene.add(rayG);
+    const rayMats = [0xff8a65, 0x4fc3f7].map(c => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.8) }));
+    function rays(T, I) {
+      rayG.children.forEach(m => m.geometry.dispose());
+      rayG.clear();
+      if (!T) return;
+      [AX + 0.9, AX].forEach((y, k) => {
+        const path = new THREE.CurvePath();
+        path.add(new THREE.LineCurve3(T, new THREE.Vector3(0, y, 0)));
+        path.add(new THREE.LineCurve3(new THREE.Vector3(0, y, 0), I));
+        rayG.add(new THREE.Mesh(new THREE.TubeGeometry(path, 40, 0.018, 6), rayMats[k]));
+      });
+    }
+
+    function paintImage(c, v) {
+      c.fillStyle = "#f5f1e6";
+      c.fillRect(0, 0, 256, 160);
+      c.strokeStyle = "#aaa";
+      c.beginPath(); c.moveTo(0, 30); c.lineTo(256, 30); c.stroke();
+      if (v === null) return;
+      const blur = Math.min(14, Math.abs(s - v) * 0.6), m = v / u;
+      const h = Math.min(120, 115 * m), w = Math.min(60, 18 * m);
+      c.filter = `blur(${blur}px)`;
+      c.globalAlpha = 1 / (1 + blur / 5);
+      c.fillStyle = "#e65100";
+      c.beginPath(); c.moveTo(128 - w, 30); c.lineTo(128 + w, 30); c.lineTo(128, 30 + h); c.fill();
+      c.filter = "none";
+      c.globalAlpha = 1;
+    }
 
     function update() {
       const v = u > f ? u * f / (u - f) : null;     // true image distance
       og.position.x = -u * S;
       sg.position.x = s * S;
-      sc.mesh.position.set(s * S - 0.07, 1.21, 0);
-
+      face.mesh.position.set(s * S - 0.06, 1.55, 0);
       const show = v !== null && v < 100;
-      rays.forEach(r => r.visible = show);
-      if (show) {
-        const T = new THREE.Vector3(-u * S, AX + 0.9, 0);
-        const I = new THREE.Vector3(v * S, AX - 0.9 * v / u, 0);
-        rays[0].geometry.setFromPoints([T, new THREE.Vector3(0, AX + 0.9, 0), I]);
-        rays[1].geometry.setFromPoints([T, new THREE.Vector3(0, AX, 0), I]);
-      }
-
-      sc(c => {
-        c.fillStyle = "#f5f1e6";
-        c.fillRect(0, 0, 256, 160);
-        c.strokeStyle = "#aaa";
-        c.beginPath(); c.moveTo(0, 30); c.lineTo(256, 30); c.stroke();
-        if (v !== null) {
-          const blur = Math.min(14, Math.abs(s - v) * 0.6), m = v / u;
-          const h = Math.min(120, 115 * m), w = Math.min(60, 18 * m);
-          c.filter = `blur(${blur}px)`;
-          c.globalAlpha = 1 / (1 + blur / 5);
-          c.fillStyle = "#e65100";
-          c.beginPath(); c.moveTo(128 - w, 30); c.lineTo(128 + w, 30); c.lineTo(128, 30 + h); c.fill();
-          c.filter = "none";
-          c.globalAlpha = 1;
-        }
-      });
-
+      rays(show ? new THREE.Vector3(-u * S, AX + 0.9, 0) : null,
+        show ? new THREE.Vector3(v * S, AX - 0.9 * v / u, 0) : null);
+      face(c => paintImage(c, v));
+      paintImage($("img").getContext("2d"), v);
       $("us").value = u;
       $("ss").value = s;
       const sharp = v !== null && Math.abs(s - v) <= 1;
@@ -135,7 +172,7 @@
       pts.forEach(d => { c.beginPath(); c.arc(X(1 / d.u), Y(1 / d.v), 4, 0, 7); c.fill(); });
     }
 
-    b.grab([cone, ostand, board, sstand],
+    grab([oBase, oPost, shaft, head, sBase, sPost, board],
       o => o.userData.act === "u" ? u : s,
       (o, dx, dy, start) => o.userData.act === "u" ? setU(start - dx / 5) : setS(start + dx / 5));
     $("us").oninput = () => setU(Number($("us").value));
@@ -153,7 +190,7 @@
     };
     $("again").onclick = () => { f = pickF(); data = []; $("gres").textContent = ""; table(); update(); };
 
-    b.loop(() => {});
+    loop(() => {});
     table();
     update();
   </script>

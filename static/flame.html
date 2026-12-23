@@ -15,7 +15,7 @@
 <body>
   <a href="/">All experiments</a>
   <h1>Flame tests</h1>
-  <p>Open the air hole for a blue, non-luminous flame. Choose a salt, hold the loop in the flame and note the colour. Then identify the unknown sample. Cobalt glass helps tell potassium from sodium.</p>
+  <p>Open the air hole for a blue, non-luminous flame. Click a salt on the tray to pick it up on the loop, hold it in the flame and note the colour. The last pile is the unknown sample. Cobalt glass helps tell potassium from sodium.</p>
   <div id="bench"></div>
   <p id="calc" role="status"></p>
   <p>
@@ -35,8 +35,8 @@
   <script type="module">
     import { bench, THREE } from "/static/lab.js";
     const $ = id => document.getElementById(id);
-    const b = bench($("bench"), { camera: [0, 4, 8], target: [0, 2.2, 0] });
-    const { part, box, cyl, glass } = b;
+    const b = bench($("bench"), { camera: [-0.5, 4.5, 9.5], target: [-0.8, 2, 0.8], bloom: true });
+    const { part, box, rbox, cyl, glass, tag, cable, grab, loop } = b;
 
     const SALTS = [
       ["Sodium chloride", 0xffb300, "golden yellow"],
@@ -47,30 +47,78 @@
       ["Barium chloride", 0x9ccc65, "apple green"]
     ];
     const unknown = Math.floor(Math.random() * SALTS.length);
-    let data = [], inFlame = false, tint = 0, shown = "";
+    let data = [], inFlame = false, tint = 0, collarA = 1, shown = "";
     $("sample").innerHTML = SALTS.map((s, k) => `<option value="${k}">${s[0]}</option>`).join("")
       + '<option value="u">Unknown sample</option>';
     const cur = () => $("sample").value === "u" ? unknown : Number($("sample").value);
+    const pileOf = () => $("sample").value === "u" ? 6 : Number($("sample").value);
 
-    part(box(10, 0.3, 5), 0x8a5a36, 0, -0.15, 0);
-    part(cyl(0.7, 0.2), 0x546e7a, 0, 0.1, 0);
+    part(box(16, 0.3, 8), 0x8a5a36, 0, -0.15, 0);
+
+    // Bunsen burner: base, barrel, rotating air collar, gas hose and tap
+    part(cyl(0.7, 0.2), 0x37474f, 0, 0.1, 0);
     part(cyl(0.16, 1.5), 0x90a4ae, 0, 1, 0);
-    const hole = part(box(0.36, 0.25, 0.36), 0x212121, 0, 0.6, 0);
-    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2, 24), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55 }));
-    outer.position.y = 2.75;
-    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.2, 1, 24), new THREE.MeshBasicMaterial({ color: 0x1a5cff, transparent: true, opacity: 0.8 }));
-    inner.position.y = 2.2;
-    const glow = new THREE.PointLight(0xffffff, 0, 12);
-    glow.position.set(0, 3, 0.8);
-    b.scene.add(outer, inner, glow);
+    const collar = new THREE.Group();
+    collar.position.set(0, 0.6, 0);
+    b.scene.add(collar);
+    part(cyl(0.24, 0.4), 0x546e7a, 0, 0, 0, collar);
+    part(box(0.16, 0.22, 0.1), 0x050505, 0, 0, 0.23, collar);
+    part(rbox(0.8, 0.6, 0.8, 0.1), 0xf9a825, 2.6, 0.3, -1.6);
+    cable([[0.5, 0.25, 0], [1.6, 0.25, 0], [1.6, 0.25, -1.6], [2.4, 0.25, -1.6]], 0x263238);
+    tag("Gas tap", 2.6, 1.1, -1.6);
+    tag("Bunsen burner", 0, 3.9, 0);
 
+    // particle flame
+    const sprite = (() => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      const g = c.getContext("2d"), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      r.addColorStop(0, "rgba(255,255,255,1)");
+      r.addColorStop(0.4, "rgba(255,255,255,0.5)");
+      r.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = r;
+      g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    })();
+    const NP = 240;
+    const pos = new Float32Array(NP * 3), colr = new Float32Array(NP * 3);
+    const age = Float32Array.from({ length: NP }, () => Math.random());
+    const seed = Float32Array.from({ length: NP * 2 }, () => Math.random() * 2 - 1);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(colr, 3));
+    const fire = new THREE.Points(geo, new THREE.PointsMaterial({
+      size: 0.75, map: sprite, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    fire.frustumCulled = false;
+    b.scene.add(fire);
+    const glow = new THREE.PointLight(0xffffff, 0, 10);
+    glow.position.set(0, 2.6, 0.6);
+    b.scene.add(glow);
+    const core = new THREE.Color(), tipc = new THREE.Color(), tmp = new THREE.Color();
+
+    // wire loop with a bead of the chosen salt
     const wire = new THREE.Group();
     wire.position.set(3.5, 2.6, 0);
     b.scene.add(wire);
     part(cyl(0.03, 3.6), 0xcfd8dc, 1.8, 0, 0, wire).rotation.z = Math.PI / 2;
-    part(new THREE.SphereGeometry(0.1, 12, 12), 0xffffff, 0, 0, 0, wire);
-    part(box(0.6, 0.2, 0.2), 0x212121, 3.6, 0, 0, wire);
-    const plate = glass(part(box(3, 3.6, 0.05), 0x1a3cff, 0, 2.2, 2));
+    const bead = part(new THREE.SphereGeometry(0.13, 16, 16), 0xffffff, 0, 0, 0, wire);
+    part(rbox(1, 0.24, 0.24, 0.08), 0x424242, 3.4, 0, 0, wire);
+    const plate = glass(part(box(3, 3.6, 0.05), 0x1a3cff, 0, 2.2, 2.2));
+
+    // tray of salts: click a pile to pick it up
+    part(rbox(6.4, 0.12, 1.3, 0.05), 0xeceff1, -3, 0.06, 2.6);
+    const piles = [...SALTS, ["Unknown sample"]].map((s, k) => {
+      const m = part(new THREE.ConeGeometry(0.3, 0.42, 16), k === 3 ? 0x4aa3df : k === 6 ? 0x9e9e9e : 0xf3f0e8, -5.3 + k * 0.84, 0.33, 2.6);
+      m.userData.k = k;
+      return m;
+    });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.03, 8, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x66ffcc).multiplyScalar(2) }));
+    ring.rotation.x = Math.PI / 2;
+    b.scene.add(ring);
+    tag("Click a salt to pick it up", -3, 1.4, 2.6);
 
     const seen = () => {
       const k = cur();
@@ -79,26 +127,49 @@
       if ($("cobalt").checked) return k === 0 ? "no colour" : k === 1 ? "crimson-violet" : "faint blue-green";
       return SALTS[k][2];
     };
+    const nameNow = () => $("sample").value === "u" ? "Unknown sample" : SALTS[cur()][0];
 
-    b.loop(dt => {
+    grab(piles, o => {
+      $("sample").value = o.userData.k === 6 ? "u" : String(o.userData.k);
+      $("sample").dispatchEvent(new Event("change"));
+    });
+
+    loop(dt => {
       const open = $("air").checked, cobalt = $("cobalt").checked, k = cur();
-      hole.visible = open;
+      collarA += ((open ? 1 : 0) - collarA) * Math.min(1, dt * 6);
+      collar.rotation.y = Math.PI * (1 - collarA);
       plate.visible = cobalt;
+      bead.material.color.set(SALTS[k][1]);
+      const pile = piles[pileOf()];
+      ring.position.set(pile.position.x, 0.14, pile.position.z);
       wire.position.x += ((inFlame ? 0 : 3.5) - wire.position.x) * Math.min(1, dt * 3);
       const inside = wire.position.x < 0.5;
       tint += ((inFlame && inside ? 1 : 0) - tint) * Math.min(1, dt * 1.5);
+
       const base = new THREE.Color(open ? 0x3d7bff : 0xffc23d);
       const salt = cobalt ? (k === 0 ? null : k === 1 ? 0xd1458f : 0x5c7cff) : SALTS[k][1];
       const col = salt === null || !open ? base : base.lerp(new THREE.Color(salt), tint);
-      outer.material.color.copy(col);
+      core.set(open ? 0x2f6bff : 0xff8f00);
+      tipc.copy(col);
       glow.color.copy(col);
-      glow.intensity = open ? 2 + 8 * tint : 6;
-      const flick = 1 + Math.sin(performance.now() / 70) * 0.03;
-      outer.scale.set(1, (open ? 0.75 : 1.1) * flick, 1);
-      outer.position.y = 1.75 + outer.scale.y;
-      inner.visible = open;
+      glow.intensity = open ? 8 + 40 * tint : 30;
+
+      const t = performance.now() / 1000, H = open ? 1.6 : 2.3;
+      for (let p = 0; p < NP; p++) {
+        age[p] += dt * (open ? 0.9 : 0.7);
+        if (age[p] > 1) age[p] -= 1;
+        const a = age[p], spread = (1 - a * 0.7) * 0.16;
+        pos[3 * p] = seed[2 * p] * spread + Math.sin(t * 7 + p) * 0.04 * a;
+        pos[3 * p + 1] = 1.75 + a * H;
+        pos[3 * p + 2] = seed[2 * p + 1] * spread;
+        tmp.copy(core).lerp(tipc, Math.min(1, a * 1.8)).multiplyScalar((1 - a) ** 1.3 * 1.3);
+        colr[3 * p] = tmp.r; colr[3 * p + 1] = tmp.g; colr[3 * p + 2] = tmp.b;
+      }
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.color.needsUpdate = true;
+
       const text = !open && inFlame ? "Luminous flame: soot hides the colour. Open the air hole."
-        : `Flame colour seen: ${seen()}`;
+        : `${nameNow()} | flame colour seen: ${seen()}`;
       if (text !== shown) { shown = text; $("calc").textContent = text; }
     });
 
@@ -107,7 +178,7 @@
     $("rec").onclick = () => {
       if (tint < 0.8 || !$("air").checked) { $("gres").textContent = "Hold the loop in a blue flame until the colour appears, then record."; return; }
       $("gres").textContent = "";
-      data.push({ name: $("sample").value === "u" ? "Unknown sample" : SALTS[cur()][0], colour: seen() });
+      data.push({ name: nameNow(), colour: seen() });
       $("rows").innerHTML = data.map(d => `<tr><td>${d.name}</td><td>${d.colour}</td></tr>`).join("");
     };
     $("reveal").onclick = () => { $("gres").textContent = `The unknown sample is ${SALTS[unknown][0]}.`; };

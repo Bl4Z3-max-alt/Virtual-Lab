@@ -15,7 +15,7 @@
 <body>
   <a href="/">All experiments</a>
   <h1>Glass slab and prism</h1>
-  <p>This is a top view of the bench. Drag the red laser sideways (or use the slider) to change the angle of incidence i. The white line is the normal. Record readings.</p>
+  <p>Drag the laser sideways (or use the slider) to change the angle of incidence i. The dark line on the paper is the normal. Record readings.</p>
   <div id="bench"></div>
   <p id="calc" role="status"></p>
   <p>
@@ -35,10 +35,10 @@
   <script type="module">
     import { bench, THREE } from "/static/lab.js";
     const $ = id => document.getElementById(id);
-    const b = bench($("bench"), { camera: [0, 12, 3.5], target: [0, 0, 0.3] });
-    const { part, box, glass } = b;
+    const b = bench($("bench"), { camera: [0, 11, 7], target: [0, 0, 0.5], bloom: true });
+    const { part, box, rbox, glass, tag, grab, loop } = b;
 
-    const MU = 1.5, D = Math.PI / 180;
+    const MU = 1.5, D = Math.PI / 180, RY = 0.31;
     const POLY = {
       slab: [[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5]],               // [x, z] corners
       prism: [[0, 2], [1.732, -1], [-1.732, -1]]
@@ -48,15 +48,26 @@
     const NORM = { slab: [0, 1], prism: [-0.866, 0.5] };                   // outward normal at the entry point
     let mode = "slab", ang = 40, data = [];
 
-    part(box(16, 0.3, 12), 0xeceff1, 0, -0.15, 0);
-    const slab = glass(part(box(6, 0.5, 3), 0x4fc3f7, 0, 0.25, 0));
-    const prism = glass(part(new THREE.CylinderGeometry(2, 2, 0.5, 3), 0x4fc3f7, 0, 0.25, 0));
-    const laser = part(box(0.9, 0.3, 0.3), 0xe53935);
-    const normal = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x546e7a }));
-    b.scene.add(normal);
+    part(box(18, 0.3, 13), 0x8a5a36, 0, -0.15, 0.3);
+    part(rbox(13, 0.06, 10, 0.02), 0xf7f7f2, 0, 0.03, 0.3);
+    const slab = glass(part(box(6, 0.5, 3), 0x4fc3f7, 0, RY, 0));
+    const prism = glass(part(new THREE.CylinderGeometry(2, 2, 0.5, 3), 0x4fc3f7, 0, RY, 0));
+
+    const normal = part(box(3.6, 0.012, 0.03), 0x37474f);
+    normal.castShadow = false;
+    tag("Normal", 0, 0.6, 0);
+
+    const laser = new THREE.Group();
+    b.scene.add(laser);
+    const body = part(rbox(1.4, 0.4, 0.4, 0.08), 0x263238, 0, 0, 0, laser);
+    const eye = part(new THREE.SphereGeometry(0.1, 12, 12), 0xff3b30, 0.7, 0, 0, laser);
+    eye.material.emissive.set(0xff3b30);
+    eye.material.emissiveIntensity = 3;
+    laser.add(tag("Laser (drag me)", 0, 0.9, 0));
+
     const rayG = new THREE.Group();
     b.scene.add(rayG);
-    const rayMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+    const rayMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.12, 0.08).multiplyScalar(3) });
 
     function trace(m, i) {
       const poly = POLY[m], M = ENTRY[m];
@@ -118,16 +129,15 @@
       rayG.children.forEach(m => m.geometry.dispose());
       rayG.clear();
       for (let k = 1; k < r.pts.length; k++) {
-        const A = new THREE.Vector3(r.pts[k - 1][0], 0.55, r.pts[k - 1][1]);
-        const B = new THREE.Vector3(r.pts[k][0], 0.55, r.pts[k][1]);
-        rayG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(A, B), 1, 0.04, 6), rayMat));
+        const A = new THREE.Vector3(r.pts[k - 1][0], RY, r.pts[k - 1][1]);
+        const B = new THREE.Vector3(r.pts[k][0], RY, r.pts[k][1]);
+        rayG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(A, B), 1, 0.03, 6), rayMat));
       }
-      laser.position.set(r.pts[0][0], 0.55, r.pts[0][1]);
+      laser.position.set(r.pts[0][0] - 0.7 * r.d0[0], RY, r.pts[0][1] - 0.7 * r.d0[1]);
       laser.rotation.y = -(BD[mode] + ang) * D;
       const M = ENTRY[mode], n = NORM[mode];
-      normal.geometry.setFromPoints([
-        new THREE.Vector3(M[0] + 1.8 * n[0], 0.56, M[1] + 1.8 * n[1]),
-        new THREE.Vector3(M[0] - 1.8 * n[0], 0.56, M[1] - 1.8 * n[1])]);
+      normal.position.set(M[0], 0.07, M[1]);
+      normal.rotation.y = -Math.atan2(n[1], n[0]);
       $("ang").value = ang;
       $("calc").textContent = !s ? "Total internal reflection inside the prism, so there is no emergent ray. Increase i."
         : mode === "slab" ? `i = ${ang}\u00B0, r = ${s.r.toFixed(1)}\u00B0, e = ${s.e.toFixed(1)}\u00B0, lateral shift = ${s.shift.toFixed(2)} cm`
@@ -180,7 +190,7 @@
       mode = m;
       slab.visible = m === "slab";
       prism.visible = m === "prism";
-      Object.assign($("ang"), m === "slab" ? { min: 5 } : { min: 30 });
+      $("ang").min = m === "slab" ? 5 : 30;
       ang = m === "slab" ? 40 : 50;
       data = [];
       table();
@@ -188,7 +198,7 @@
     }
 
     const setAng = x => { ang = Math.min(80, Math.max(Number($("ang").min), Math.round(x))); update(); };
-    b.grab([laser], () => ang, (o, dx, dy, start) => setAng(start + dx / 5));
+    grab([body], () => ang, (o, dx, dy, start) => setAng(start + dx / 5));
     $("ang").oninput = () => setAng(Number($("ang").value));
     $("mode").onchange = () => setMode($("mode").value);
     $("rec").onclick = () => {
@@ -199,7 +209,7 @@
     };
     $("clear").onclick = () => { data = []; table(); };
 
-    b.loop(() => {});
+    loop(() => {});
     setMode("slab");
   </script>
 </body>
